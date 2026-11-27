@@ -114,6 +114,12 @@ def _anio_desde_fecha(date_str: str | None) -> str | None:
 # ── API pública ──────────────────────────────────────────────────────────────
 
 
+def _es_cd(medio: dict) -> bool:
+    """Un medio cuenta como CD si su formato lo dice (o no tiene formato)."""
+    formato = medio.get("format") or "CD"
+    return "CD" in formato and "DVD" not in formato
+
+
 def album_desde_discid(resp: dict, disc_id: str) -> Album | None:
     """Extrae un :class:`Album` de la respuesta JSON de MusicBrainz.
 
@@ -142,38 +148,34 @@ def album_desde_discid(resp: dict, disc_id: str) -> Album | None:
     if not releases:
         return None
 
-    # Elegir la primera edición con portada, o la primera sin más
-    elegida: dict | None = None
-    for release in releases:
-        if elegida is None:
-            elegida = release
-        if release.get("cover-art-archive", {}).get("front") is True:
-            elegida = release
-            break
-
-    if elegida is None:
+    # Solo cuentan las ediciones que contienen este disco (con ?toc= la API
+    # puede añadir coincidencias aproximadas que no lo tienen). Entre ellas:
+    # menos CD primero (una caja de 16 CD nunca llegaría a estar completa),
+    # luego con portada, luego el orden de MusicBrainz.
+    def _medio_del_disco(release: dict) -> dict | None:
+        for medio in release.get("media", []):
+            if any(d.get("id") == disc_id for d in medio.get("discs", [])):
+                return medio
         return None
 
-    # Buscar el medio cuyo disc ID coincida
+    candidatas = [
+        (len([m for m in r.get("media", []) if _es_cd(m)]),
+         0 if r.get("cover-art-archive", {}).get("front") is True else 1,
+         orden, r)
+        for orden, r in enumerate(releases) if _medio_del_disco(r) is not None
+    ]
+    if not candidatas:
+        return None
+    _, _, _, elegida = min(candidatas, key=lambda c: c[:3])
     media = elegida.get("media", [])
-    medio_encontrado: dict | None = None
-    posicion_medio: int = 1
-    for medio in media:
-        for disco in medio.get("discs", []):
-            if disco.get("id") == disc_id:
-                medio_encontrado = medio
-                posicion_medio = medio.get("position", posicion_medio)
-                break
-        if medio_encontrado is not None:
-            break
-
-    if medio_encontrado is None:
-        return None
+    medio_encontrado = _medio_del_disco(elegida)
+    posicion_medio: int = medio_encontrado.get("position", 1)
 
     # Extraer pistas
     pistas: list[Pista] = []
     for t in medio_encontrado.get("tracks", []):
-        numero = int(t.get("number", t.get("position", 0)))
+        # position siempre es un entero; number puede ser "A1" o "B2"
+        numero = int(t.get("position") or t.get("number") or 0)
         titulo = t.get("title", "")
         artista = _acreditar(t.get("artist-credit", []))
         recording = t.get("recording", {})
@@ -207,7 +209,7 @@ def album_desde_discid(resp: dict, disc_id: str) -> Album | None:
         artista_id=artista_id,
         release_group_id=release_group_id,
         medio=posicion_medio,
-        medios_total=len(media),
+        medios_total=len([m for m in media if _es_cd(m)]) or 1,
         pistas=pistas,
     )
 
@@ -336,8 +338,8 @@ def consultar_discid(disc_id: str, toc: str) -> dict | None:
         if e.code == 404:
             return None
         raise
-    except OSError:
-        return None
+    # Otros fallos de red se propagan (URLError es OSError): el llamante
+    # reintenta; no es lo mismo que «MusicBrainz no conoce el disco».
 
     # Un 200 con releases vacío también es «no encontrado»
     if not datos.get("releases"):

@@ -203,3 +203,66 @@ def test_album_desde_discid_discid_no_encontrado_en_medios():
     resp = _cargar_fixture("discid_un_disco.json")
     # Usamos un disc_id que no está en la respuesta
     assert album_desde_discid(resp, "disc_id_inexistente") is None
+
+
+# --- Casos añadidos en la revisión (Claude) ----------------------------------
+
+DOBLE = "uDAm7lKUREWYqiy5SA5BJ.OI6QM-"
+
+
+def _con_disco(release: dict) -> bool:
+    return any(d.get("id") == DOBLE for m in release["media"] for d in m.get("discs", []))
+
+
+def test_elige_solo_entre_ediciones_que_tienen_el_disco():
+    resp = copy.deepcopy(_cargar_fixture("discid_doble_disco.json"))
+    ajena = copy.deepcopy(resp["releases"][0])
+    for m in ajena["media"]:
+        m["discs"] = []
+    ajena["title"] = "Edición ajena"
+    resp["releases"].insert(0, ajena)
+    album = album_desde_discid(resp, DOBLE)
+    assert album is not None and album.titulo != "Edición ajena"
+
+
+def test_prefiere_menos_discos_que_una_caja():
+    resp = copy.deepcopy(_cargar_fixture("discid_doble_disco.json"))
+    caja = next(r for r in resp["releases"] if len(r["media"]) > 2 and _con_disco(r))
+    resp["releases"].remove(caja)
+    resp["releases"].insert(0, caja)
+    album = album_desde_discid(resp, DOBLE)
+    assert album.medios_total == 2 and album.titulo == "The Wall"
+
+
+def test_medios_total_cuenta_solo_cd():
+    resp = copy.deepcopy(_cargar_fixture("discid_doble_disco.json"))
+    r = next(r for r in resp["releases"] if r["title"] == "The Wall" and _con_disco(r))
+    resp["releases"] = [r]
+    r["media"].append({"format": "DVD-Video", "position": 3, "discs": [], "tracks": []})
+    assert album_desde_discid(resp, DOBLE).medios_total == 2
+
+
+def test_numero_de_pista_por_posicion():
+    resp = copy.deepcopy(_cargar_fixture("discid_doble_disco.json"))
+    r = next(r for r in resp["releases"] if r["title"] == "The Wall" and _con_disco(r))
+    resp["releases"] = [r]
+    for m in r["media"]:
+        for i, t in enumerate(m["tracks"], 1):
+            t["number"] = f"B{i}"
+    album = album_desde_discid(resp, DOBLE)
+    assert [p.numero for p in album.pistas][:3] == [1, 2, 3]
+
+
+def test_consultar_error_de_red_lanza(monkeypatch):
+    # Un fallo de red no es «disco desconocido»: si devolviera None, el CD se
+    # quedaría para siempre como desconocido aunque MusicBrainz lo conozca.
+    import urllib.error
+    import cd_bandeja.musicbrainz as mb
+
+    def sin_red(*a, **k):
+        raise urllib.error.URLError("sin red")
+
+    monkeypatch.setattr(mb.urllib.request, "urlopen", sin_red)
+    monkeypatch.setattr(mb, "_esperar_tasa", lambda: None)
+    with pytest.raises(OSError):
+        mb.consultar_discid("x", "1+1+100+150")
