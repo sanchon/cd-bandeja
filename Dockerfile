@@ -24,4 +24,7 @@ CMD ["python", "-m", "pytest", "-q", "/app/tests"]
 FROM base AS final
 COPY . /app
 WORKDIR /app
-CMD ["python", "-I", "-u", "-m", "cd_bandeja.vigilante"]
+# Sin -I: en modo aislado python no añade /app a sys.path y no encuentra el
+# paquete. La comprobación hace fallar el build si el módulo no se importa.
+RUN python -c "import cd_bandeja.vigilante"
+CMD ["python", "-u", "-m", "cd_bandeja.vigilante"]

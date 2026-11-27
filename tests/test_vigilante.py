@@ -1,0 +1,177 @@
+"""Tests del vigilante: procesar_disco con dependencias falsas (sin unidad,
+sin red, sin ffmpeg). Las respuestas de MusicBrainz son las reales de
+tests/fixtures (Abbey Road, 1 disco; The Wall, 2 discos)."""
+
+import json
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from cd_bandeja.estado import buscar_por_discid, cargar, completo, guardar
+from cd_bandeja.unidad import Disco
+from cd_bandeja.vigilante import Deps, procesar_disco
+
+FIXTURES = Path(__file__).parent / "fixtures"
+ABBEY = ".MaqDLotP30XHeibu5Neig4bQNg-"
+WALL_1 = "41GdmCDcsQrpRoQQQOEOg75A_pk-"
+WALL_2 = "uDAm7lKUREWYqiy5SA5BJ.OI6QM-"
+AHORA = datetime(2026, 11, 27, 18, 40)
+
+
+def _fixture(nombre):
+    return json.loads((FIXTURES / nombre).read_text(encoding="utf-8"))
+
+
+class Falsas:
+    """Dependencias falsas que registran lo que se les pide."""
+
+    def __init__(self, resp=None, ripeo=None, presente=True, red_caida=False):
+        self.resp = resp
+        self.ripeo = ripeo or {}          # n -> "ok" | "con_errores" | "fallo"
+        self.presente = presente
+        self.red_caida = red_caida
+        self.ripeadas, self.avisos, self.comandos = [], [], []
+
+    def deps(self):
+        return Deps(
+            consultar=self.consultar, portada=lambda rid: b"\xff\xd8portada",
+            cdtext=lambda dev: None, ripear=self.ripear, codificar=self.codificar,
+            avisar=self.avisar, disco_presente=lambda dev: self.presente,
+        )
+
+    def consultar(self, disc_id, toc):
+        if self.red_caida:
+            raise OSError("sin red")
+        return self.resp
+
+    def ripear(self, dev, n, wav):
+        self.comandos.append(("ripear", dev, n))
+        r = self.ripeo.get(n, "ok")
+        if r != "fallo":
+            Path(wav).write_bytes(b"RIFF")
+            self.ripeadas.append(n)
+        return r
+
+    def codificar(self, wav, destino, album, pista, portada):
+        Path(destino).write_bytes(b"m4a")
+
+    def avisar(self, ruta):
+        self.avisos.append(ruta)
+        return True
+
+
+def _m4a(raiz):
+    return sorted(p.name for p in raiz.rglob("*.m4a") if ".trabajo" not in p.parts)
+
+
+def test_disco_nuevo_completo(tmp_path):
+    f = Falsas(resp=_fixture("discid_un_disco.json"))
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    d = tmp_path / "The Beatles" / "Abbey Road"
+    assert (d / "01 Come Together.m4a").is_file()
+    assert len(_m4a(tmp_path)) == 17
+    assert (d / "cover.jpg").read_bytes() == b"\xff\xd8portada"
+    assert completo(cargar(d))
+    assert len(f.avisos) == 17
+
+
+def test_sacado_a_mitad(tmp_path):
+    f = Falsas(resp=_fixture("discid_un_disco.json"), ripeo={2: "fallo"}, presente=False)
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    d = tmp_path / "The Beatles" / "Abbey Road"
+    assert _m4a(tmp_path) == ["01 Come Together.m4a"]
+    assert cargar(d).discos[ABBEY]["hechas"] == [1]
+    g = Falsas(resp=_fixture("discid_un_disco.json"))
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", g.deps(), AHORA)
+    assert g.ripeadas == list(range(2, 18))
+    assert completo(cargar(d))
+
+
+def test_con_errores_sigue(tmp_path):
+    f = Falsas(resp=_fixture("discid_un_disco.json"), ripeo={2: "con_errores"})
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    e = cargar(tmp_path / "The Beatles" / "Abbey Road")
+    assert e.discos[ABBEY]["con_errores"] == [2]
+    assert 3 in e.discos[ABBEY]["hechas"] and not completo(e)
+
+
+def test_fallo_con_disco_dentro_marca_y_sigue(tmp_path):
+    f = Falsas(resp=_fixture("discid_un_disco.json"), ripeo={2: "fallo"}, presente=True)
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    e = cargar(tmp_path / "The Beatles" / "Abbey Road")
+    assert e.discos[ABBEY]["con_errores"] == [2] and 2 not in e.discos[ABBEY]["hechas"]
+    assert 17 in e.discos[ABBEY]["hechas"]
+
+
+def test_reinsertar_rehace_solo_las_de_errores(tmp_path):
+    f = Falsas(resp=_fixture("discid_un_disco.json"), ripeo={2: "con_errores"})
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    g = Falsas(resp=_fixture("discid_un_disco.json"))
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", g.deps(), AHORA)
+    assert g.ripeadas == [2]
+    assert completo(cargar(tmp_path / "The Beatles" / "Abbey Road"))
+
+
+def test_reinsertar_reinicia_semana(tmp_path):
+    f = Falsas(resp=_fixture("discid_un_disco.json"))
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA - timedelta(days=5))
+    g = Falsas(resp=_fixture("discid_un_disco.json"))
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", g.deps(), AHORA)
+    e = cargar(tmp_path / "The Beatles" / "Abbey Road")
+    assert e.discos[ABBEY]["entrada"] == AHORA.isoformat()
+    assert g.ripeadas == []
+
+
+def test_desconocido_reinsertado_no_duplica(tmp_path):
+    for _ in range(2):
+        f = Falsas(resp=None)
+        procesar_disco(Disco("desconocido-1", "toc", 3), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    assert len(list((tmp_path / "CD desconocido").iterdir())) == 1
+    assert _m4a(tmp_path) == ["01 Pista 01.m4a", "02 Pista 02.m4a", "03 Pista 03.m4a"]
+
+
+def test_doble_disco_mismo_album(tmp_path):
+    resp = _fixture("discid_doble_disco.json")
+    procesar_disco(Disco(WALL_1, "toc", 13), tmp_path, "/dev/sr0", Falsas(resp=resp).deps(), AHORA)
+    e = cargar(buscar_por_discid(tmp_path, WALL_1))
+    assert not completo(e)                       # falta el disco 2
+    procesar_disco(Disco(WALL_2, "toc", 13), tmp_path, "/dev/sr0", Falsas(resp=resp).deps(), AHORA)
+    d = buscar_por_discid(tmp_path, WALL_2)
+    assert d == buscar_por_discid(tmp_path, WALL_1)
+    nombres = [p.name for p in d.glob("*.m4a")]
+    assert any(n.startswith("1-01 ") for n in nombres) and any(n.startswith("2-01 ") for n in nombres)
+    assert completo(cargar(d))
+
+
+def test_red_caida_no_lo_da_por_desconocido(tmp_path):
+    f = Falsas(red_caida=True)
+    with pytest.raises(OSError):
+        procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    assert not list(tmp_path.iterdir()) or not (tmp_path / "CD desconocido").exists()
+
+
+def test_red_caida_tras_reintentos_sigue_como_desconocido(tmp_path):
+    f = Falsas(red_caida=True)
+    procesar_disco(Disco(ABBEY, "toc", 3), tmp_path, "/dev/sr0", f.deps(), AHORA,
+                   desconocido_si_falla_red=True)
+    assert (tmp_path / "CD desconocido").is_dir()
+
+
+def test_desconocido_se_reidentifica_al_reinsertar(tmp_path):
+    f = Falsas(red_caida=True)
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA,
+                   desconocido_si_falla_red=True)
+    g = Falsas(resp=_fixture("discid_un_disco.json"))
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", g.deps(), AHORA)
+    assert buscar_por_discid(tmp_path, ABBEY) == tmp_path / "The Beatles" / "Abbey Road"
+    assert not (tmp_path / "CD desconocido").exists()
+    assert len(g.ripeadas) == 17
+
+
+def test_nunca_expulsa(tmp_path):
+    f = Falsas(resp=_fixture("discid_un_disco.json"))
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    assert not any("eject" in str(c) for c in f.comandos)
+    fuente = (Path(__file__).parent.parent / "cd_bandeja").rglob("*.py")
+    assert not any("eject" in p.read_text() for p in fuente)

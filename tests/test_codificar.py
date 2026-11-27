@@ -249,3 +249,30 @@ def test_codificar_limpia_temporal_si_falla(tmp_path: Path, album_ejemplo: Album
     if trabajo.exists():
         contenidos = list(trabajo.iterdir())
         assert contenidos == [], f".trabajo/ no está vacío tras fallo: {contenidos}"
+
+
+def test_ffmpeg_escribe_fuera_de_la_carpeta_del_album(tmp_path: Path, album_ejemplo: Album, monkeypatch):
+    """Jellyfin vigila la carpeta del álbum: mientras ffmpeg escribe, el
+    fichero no puede estar ahí (vería una canción a medias)."""
+    import subprocess as sp
+    import cd_bandeja.codificar as cod
+
+    raiz = tmp_path / "cd-bandeja"
+    dir_album = raiz / "The Beatles" / "Abbey Road"
+    dir_album.mkdir(parents=True)
+    destino = dir_album / "01 Come Together.m4a"
+    wav = tmp_path / "entrada.wav"
+    _generar_silencio(wav)
+    salidas = []
+    real = sp.run
+
+    def espia(args, *a, **k):
+        if args and args[0] == "ffmpeg":
+            salidas.append(Path(args[-1]))
+            assert not destino.exists()
+        return real(args, *a, **k)
+
+    monkeypatch.setattr(cod.subprocess, "run", espia)
+    codificar(wav, destino, album_ejemplo, album_ejemplo.pistas[0], None)
+    assert salidas and all(s.parent == raiz / ".trabajo" for s in salidas)
+    assert destino.is_file()
