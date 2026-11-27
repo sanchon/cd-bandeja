@@ -1,0 +1,374 @@
+"""Identificación de discos en MusicBrainz: consulta de disc ID, extracción
+de metadatos del álbum y las pistas, y descarga de portadas.
+
+Usa solo la librería estándar (urllib). Las funciones HTTP no se prueban
+contra la red en los tests unitarios; se prueban en la tarea 9 (prueba real).
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from datetime import datetime
+
+# ── Dataclasses ──────────────────────────────────────────────────────────────
+
+
+@dataclass
+class Pista:
+    """Una pista de un CD identificada en MusicBrainz.
+
+    Atributos
+    ---------
+    numero:
+        Número de pista (1-based).
+    titulo:
+        Título de la canción.
+    artista:
+        Artista de la pista (puede diferir del artista del álbum).
+    recording_id:
+        MBID del *recording* en MusicBrainz, o ``None``.
+    """
+
+    numero: int
+    titulo: str
+    artista: str
+    recording_id: str | None
+
+
+@dataclass
+class Album:
+    """Metadatos de un álbum obtenidos de MusicBrainz.
+
+    Atributos
+    ---------
+    artista:
+        Artista principal del álbum.
+    titulo:
+        Título del álbum.
+    anio:
+        Año de publicación (4 dígitos), o ``None``.
+    release_id:
+        MBID de la edición (*release*), o ``None``.
+    artista_id:
+        MBID del artista, o ``None``.
+    release_group_id:
+        MBID del grupo de ediciones (*release group*), o ``None``.
+    medio:
+        Número de disco dentro del álbum (1-based).
+    medios_total:
+        Número total de discos del álbum.
+    pistas:
+        Lista de :class:`Pista` en orden.
+    """
+
+    artista: str
+    titulo: str
+    anio: str | None
+    release_id: str | None
+    artista_id: str | None
+    release_group_id: str | None
+    medio: int
+    medios_total: int
+    pistas: list[Pista]
+
+
+# ── Helpers ──────────────────────────────────────────────────────────────────
+
+
+def _acreditar(artist_credit: list[dict]) -> str:
+    """Concatena los nombres de un *artist-credit* de MusicBrainz.
+
+    MusicBrainz representa los artistas como una lista de objetos con
+    ``name`` y ``joinphrase``.  Esta función los une respetando las frases
+    de unión (p. ej. ``"Artist A & Artist B"``).
+    """
+    partes: list[str] = []
+    for entrada in artist_credit:
+        nombre = entrada.get("name", entrada.get("artist", {}).get("name", ""))
+        joinphrase = entrada.get("joinphrase", "")
+        partes.append(nombre + joinphrase)
+    return "".join(partes)
+
+
+def _anio_desde_fecha(date_str: str | None) -> str | None:
+    """Extrae los 4 primeros caracteres de una fecha ``YYYY-MM-DD``.
+
+    >>> _anio_desde_fecha("1998-03-11")
+    '1998'
+    >>> _anio_desde_fecha("1997")
+    '1997'
+    >>> _anio_desde_fecha(None)
+    None
+    >>> _anio_desde_fecha("")
+    None
+    """
+    if date_str and len(date_str) >= 4:
+        return date_str[:4]
+    return None
+
+
+# ── API pública ──────────────────────────────────────────────────────────────
+
+
+def album_desde_discid(resp: dict, disc_id: str) -> Album | None:
+    """Extrae un :class:`Album` de la respuesta JSON de MusicBrainz.
+
+    Elige la primera edición (*release*) cuyo
+    ``cover-art-archive.front == true``; si ninguna tiene portada, elige la
+    primera edición de la lista.
+
+    Dentro de la edición elegida, busca el medio cuyo ``discs[].id`` coincida
+    con *disc_id*.  ``medios_total`` es el número total de medios de la
+    edición.
+
+    Parameters
+    ----------
+    resp:
+        Respuesta JSON completa del endpoint ``/ws/2/discid/{id}``.
+    disc_id:
+        El disc ID que se usó en la consulta.
+
+    Returns
+    -------
+    Album | None
+        El álbum extraído, o ``None`` si no hay ediciones o el *disc_id* no
+        se encuentra en ningún medio.
+    """
+    releases = resp.get("releases")
+    if not releases:
+        return None
+
+    # Elegir la primera edición con portada, o la primera sin más
+    elegida: dict | None = None
+    for release in releases:
+        if elegida is None:
+            elegida = release
+        if release.get("cover-art-archive", {}).get("front") is True:
+            elegida = release
+            break
+
+    if elegida is None:
+        return None
+
+    # Buscar el medio cuyo disc ID coincida
+    media = elegida.get("media", [])
+    medio_encontrado: dict | None = None
+    posicion_medio: int = 1
+    for medio in media:
+        for disco in medio.get("discs", []):
+            if disco.get("id") == disc_id:
+                medio_encontrado = medio
+                posicion_medio = medio.get("position", posicion_medio)
+                break
+        if medio_encontrado is not None:
+            break
+
+    if medio_encontrado is None:
+        return None
+
+    # Extraer pistas
+    pistas: list[Pista] = []
+    for t in medio_encontrado.get("tracks", []):
+        numero = int(t.get("number", t.get("position", 0)))
+        titulo = t.get("title", "")
+        artista = _acreditar(t.get("artist-credit", []))
+        recording = t.get("recording", {})
+        recording_id = recording.get("id") if recording else None
+        pistas.append(Pista(
+            numero=numero,
+            titulo=titulo,
+            artista=artista,
+            recording_id=recording_id,
+        ))
+
+    # Metadatos del álbum
+    artista = _acreditar(elegida.get("artist-credit", []))
+    titulo = elegida.get("title", "")
+    anio = _anio_desde_fecha(elegida.get("date"))
+    release_id = elegida.get("id")
+    artista_id = None
+    ac = elegida.get("artist-credit", [])
+    if ac:
+        artista_id = ac[0].get("artist", {}).get("id")
+    release_group_id = None
+    rg = elegida.get("release-group", {})
+    if rg:
+        release_group_id = rg.get("id")
+
+    return Album(
+        artista=artista,
+        titulo=titulo,
+        anio=anio,
+        release_id=release_id,
+        artista_id=artista_id,
+        release_group_id=release_group_id,
+        medio=posicion_medio,
+        medios_total=len(media),
+        pistas=pistas,
+    )
+
+
+def album_desconocido(
+    n_pistas: int,
+    cuando: datetime,
+    cdtext: dict | None,
+) -> Album:
+    """Crea un :class:`Album` genérico para un CD no identificado.
+
+    Sin CD-Text usa ``"CD desconocido"`` como artista y un título con la
+    fecha y hora.  Con CD-Text usa los títulos proporcionados.
+
+    Parameters
+    ----------
+    n_pistas:
+        Número de pistas del disco.
+    cuando:
+        Fecha y hora (naive, hora local) en que se introdujo el CD.
+    cdtext:
+        Diccionario con la estructura
+        ``{"artista": str, "titulo": str, "pistas": {int: str}}``, o ``None``.
+
+    Returns
+    -------
+    Album
+    """
+    if cdtext:
+        artista = cdtext.get("artista", "CD desconocido") or "CD desconocido"
+        titulo = cdtext.get("titulo") or ""
+        pistas_cdtext = cdtext.get("pistas", {})
+    else:
+        artista = "CD desconocido"
+        titulo = ""
+        pistas_cdtext = {}
+
+    if not titulo:
+        titulo = f"CD desconocido ({cuando.strftime('%Y-%m-%d %H:%M')})"
+
+    pistas: list[Pista] = []
+    for n in range(1, n_pistas + 1):
+        titulo_pista = pistas_cdtext.get(n)
+        if titulo_pista:
+            pistas.append(Pista(
+                numero=n,
+                titulo=titulo_pista,
+                artista=artista,
+                recording_id=None,
+            ))
+        else:
+            pistas.append(Pista(
+                numero=n,
+                titulo=f"Pista {n:02d}",
+                artista=artista,
+                recording_id=None,
+            ))
+
+    return Album(
+        artista=artista,
+        titulo=titulo,
+        anio=None,
+        release_id=None,
+        artista_id=None,
+        release_group_id=None,
+        medio=1,
+        medios_total=1,
+        pistas=pistas,
+    )
+
+
+# ── Control de tasa ─────────────────────────────────────────────────────────
+
+# Último instante en que se hizo una petición a MusicBrainz (epoch float).
+_ultima_peticion: float = 0.0
+_INTERVALO_MINIMO: float = 1.5  # segundos
+
+
+def _esperar_tasa() -> None:
+    """Espera lo necesario para respetar el intervalo mínimo entre peticiones."""
+    global _ultima_peticion
+    ahora = time.monotonic()
+    espera = _ultima_peticion + _INTERVALO_MINIMO - ahora
+    if espera > 0:
+        time.sleep(espera)
+    _ultima_peticion = time.monotonic()
+
+
+# ── Funciones HTTP ───────────────────────────────────────────────────────────
+
+_USER_AGENT = "cd-bandeja/1.0 (homelab)"
+
+
+def consultar_discid(disc_id: str, toc: str) -> dict | None:
+    """Consulta el endpoint ``/ws/2/discid/{id}`` de MusicBrainz.
+
+    Parameters
+    ----------
+    disc_id:
+        El disc ID calculado desde la TOC.
+    toc:
+        La tabla de contenidos (TOC) en formato ``primer-sector+
+        offset1+offset2+...+ultimo-sector``.
+
+    Returns
+    -------
+    dict | None
+        La respuesta JSON parseada, o ``None`` si el disc ID no se encuentra
+        (HTTP 404 o lista de ediciones vacía).
+    """
+    _esperar_tasa()
+
+    url = (
+        f"https://musicbrainz.org/ws/2/discid/{disc_id}"
+        f"?toc={toc}"
+        f"&inc=artist-credits+recordings+release-groups"
+        f"&fmt=json"
+    )
+
+    req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            datos = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise
+    except OSError:
+        return None
+
+    # Un 200 con releases vacío también es «no encontrado»
+    if not datos.get("releases"):
+        return None
+
+    return datos
+
+
+def portada(release_id: str) -> bytes | None:
+    """Descarga la portada frontal de una edición desde Cover Art Archive.
+
+    Parameters
+    ----------
+    release_id:
+        MBID de la edición (*release*).
+
+    Returns
+    -------
+    bytes | None
+        Los bytes de la imagen JPEG (front-500), o ``None`` si no hay
+        portada o falla la descarga.
+    """
+    url = f"https://coverartarchive.org/release/{release_id}/front-500"
+
+    req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.read()
+    except (urllib.error.HTTPError, urllib.error.URLError, OSError):
+        return None
+
+
+
