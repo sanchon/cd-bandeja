@@ -134,7 +134,8 @@ def leer_disco(
     )
     # cdparanoia -Q puede devolver rc≠0 incluso con disco (p. ej. permisos),
     # pero la salida sigue siendo parseable.
-    pistas_audio = contar_pistas_audio(proc.stdout)
+    # cdparanoia escribe la tabla de pistas en stderr
+    pistas_audio = contar_pistas_audio((proc.stdout or "") + (proc.stderr or ""))
 
     if pistas_audio == 0:
         # CD de datos o DVD: sin pistas de audio
@@ -156,61 +157,40 @@ def leer_disco(
 #     TITLE "Album Title"
 #     TRACK 1 "Track Title"
 #     ...
-_RE_CDTEXT_PERFORMER = re.compile(r'^\s*PERFORMER\s+"(?P<valor>[^"]*)"', re.MULTILINE)
-_RE_CDTEXT_TITLE = re.compile(r'^\s*TITLE\s+"(?P<valor>[^"]*)"', re.MULTILINE)
-_RE_CDTEXT_TRACK = re.compile(r'^\s*TRACK\s+(?P<num>\d+)\s+"(?P<valor>[^"]*)"', re.MULTILINE)
+# Formato de cd-info (libcdio), sacado de las cadenas del binario:
+#   CD-TEXT for Disc:            /   CD-TEXT for Track  1:
+#   \tTITLE: ...                 /   \tPERFORMER: ...
+#   No CD-TEXT on Disc.
+_RE_CDTEXT_BLOQUE = re.compile(r"^CD-TEXT for (?:(?P<disco>Disc)|Track\s+(?P<num>\d+)):\s*$", re.MULTILINE)
+_RE_CDTEXT_CAMPO = re.compile(r"^\t(?P<campo>[A-Z_]+): ?(?P<valor>.*)$")
 
 
 def parsear_cdtext(salida: str) -> dict | None:
-    """Extrae CD-Text de la salida de ``cd-info``.
+    """Extrae el CD-Text de la salida de ``cd-info``.
 
-    Parameters
-    ----------
-    salida:
-        Salida estándar completa de ``cd-info``.
-
-    Returns
-    -------
-    dict | None
-        Diccionario ``{"artista": str, "titulo": str, "pistas": {int: str}}``,
-        o ``None`` si el disco no tiene CD-Text.
+    Devuelve ``{"artista": str, "titulo": str, "pistas": {int: str}}``, o
+    ``None`` si el disco no tiene CD-Text.
     """
-    # cd-info indica que no hay CD-Text con "CD-Text: not present"
-    if "CD-Text: not present" in salida:
-        return None
-
-    # Buscar el bloque CD-Text
-    inicio = salida.find("CD-Text:")
-    if inicio == -1:
-        return None
-
-    # Si encontró "CD-Text:" pero no es "not present", es "detected" u otro.
-    # Extraemos el bloque desde CD-Text: hasta el final o hasta una sección nueva.
-    bloque = salida[inicio:]
-
-    # Buscar PERFORMER
-    m_perf = _RE_CDTEXT_PERFORMER.search(bloque)
-    artista = m_perf.group("valor") if m_perf else None
-
-    # Buscar TITLE
-    m_tit = _RE_CDTEXT_TITLE.search(bloque)
-    titulo = m_tit.group("valor") if m_tit else None
-
-    # Buscar TRACKs
+    artista = titulo = ""
     pistas: dict[int, str] = {}
-    for m in _RE_CDTEXT_TRACK.finditer(bloque):
-        num = int(m.group("num"))
-        pistas[num] = m.group("valor")
-
-    # Si no hay ni artista, ni título, ni pistas, no hay CD-Text real
-    if artista is None and titulo is None and not pistas:
+    bloques = list(_RE_CDTEXT_BLOQUE.finditer(salida))
+    for k, m in enumerate(bloques):
+        fin = bloques[k + 1].start() if k + 1 < len(bloques) else len(salida)
+        campos: dict[str, str] = {}
+        for linea in salida[m.end():fin].splitlines():
+            c = _RE_CDTEXT_CAMPO.match(linea)
+            if c:
+                campos[c.group("campo")] = c.group("valor").strip()
+            elif linea.strip():
+                break  # fin del bloque de campos
+        if m.group("disco"):
+            artista = campos.get("PERFORMER", "")
+            titulo = campos.get("TITLE", "")
+        elif campos.get("TITLE"):
+            pistas[int(m.group("num"))] = campos["TITLE"]
+    if not (artista or titulo or pistas):
         return None
-
-    return {
-        "artista": artista or "",
-        "titulo": titulo or "",
-        "pistas": pistas,
-    }
+    return {"artista": artista, "titulo": titulo, "pistas": pistas}
 
 
 def leer_cdtext(dev: str) -> dict | None:
@@ -227,8 +207,9 @@ def leer_cdtext(dev: str) -> dict | None:
         El CD-Text parseado, o ``None`` si no hay.
     """
     proc = subprocess.run(
+        # Sin --no-tracks: el CD-Text de cada pista va con la información de pistas.
         ["cd-info", "--no-device-info", "--no-disc-mode", "--no-ioctl",
-         "--no-analyze", "--no-tracks", "--cdrom-device", dev],
+         "--no-analyze", f"--cdrom-device={dev}"],
         capture_output=True,
         text=True,
         timeout=30,

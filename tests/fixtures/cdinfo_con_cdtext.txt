@@ -1,29 +1,19 @@
 cd-info version 2.1.0 x86_64-pc-linux-gnu
-Copyright (c) 2003, 2004, 2005, 2007, 2008, 2009, 2010, 2011, 2012, 2013
-R. Bernstein
-This is free software; see the source for copying conditions.
-There is NO warranty; not even for MERCHANTABILITY or FITNESS FOR A
-PARTICULAR PURPOSE.
-
-CD location   : /dev/cdrom
-CD driver name: GNU/Linux
-   access mode: IOCTL
-
-VENDOR                  : TSSTcorp
-MODEL                   : CDDVDW SE-208DB
-REVISION                : MF00
 
 Disc mode is listed as: CD-DA
-CD-Text: detected
-CD-Text length: 456 bytes
-
-CD-Text:
-  PERFORMER "The Beatles"
-  TITLE "Abbey Road"
-  TRACK 1 "Come Together"
-  TRACK 2 "Something"
-  TRACK 3 "Maxwell's Silver Hammer"
-  TRACK 4 "Oh! Darling"
-  TRACK 5 "Octopus's Garden"
-
-CD analysis ended
+CD-TEXT for Disc:
+	TITLE: Abbey Road
+	PERFORMER: The Beatles
+CD-TEXT for Track  1:
+	TITLE: Come Together
+	PERFORMER: The Beatles
+CD-TEXT for Track  2:
+	TITLE: Something
+	PERFORMER: The Beatles
+CD-TEXT for Track  3:
+	TITLE: Maxwell's Silver Hammer
+	PERFORMER: The Beatles
+CD-TEXT for Track  4:
+	TITLE: Oh! Darling
+CD-TEXT for Track  5:
+	TITLE: Octopus's Garden

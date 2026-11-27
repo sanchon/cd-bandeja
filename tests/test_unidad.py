@@ -1,9 +1,10 @@
 """Tests para el módulo unidad.py: Disco, resolver_dispositivo,
 contar_pistas_audio, leer_disco, parsear_cdtext y leer_cdtext.
 
-Los fixtures de cdparanoia -Q y cd-info son sintéticos, construidos
-siguiendo el formato documentado de cada herramienta.  La tarea 9 los
-contrastará con un CD real.
+Los fixtures de cdparanoia -Q y cd-info son sintéticos. Las cabeceras de
+cd-info («CD-TEXT for Disc:», «CD-TEXT for Track %2d:», «\t%s: %s», «No
+CD-TEXT on Disc.») salen de las cadenas del propio binario de la imagen, y
+cdparanoia informa por stderr. La tarea 9 los contrastará con un CD real.
 """
 
 import subprocess
@@ -75,11 +76,7 @@ def test_parsear_cdtext_solo_pistas():
     # Sin PERFORMER ni TITLE, las claves no existen o están vacías
     assert resultado.get("artista") in (None, "")
     assert resultado.get("titulo") in (None, "")
-    assert resultado["pistas"] == {
-        1: "First Track",
-        2: "Second Track",
-        3: "Third Track",
-    }
+    assert resultado["pistas"] == {1: "Uno", 2: "Dos"}
 
 
 # ── Tests: resolver_dispositivo ─────────────────────────────────────────────
@@ -133,12 +130,12 @@ class _FakeDisc:
 
 
 def _fake_run_audio_5(*args, **kwargs):
-    """Simula cdparanoia -Q con 5 pistas de audio."""
+    """Simula cdparanoia -Q con 5 pistas de audio (cdparanoia informa por stderr)."""
     return subprocess.CompletedProcess(
         args=args,
         returncode=0,
-        stdout=_leer_fixture("cdparanoia_Q_5_pistas.txt"),
-        stderr="",
+        stdout="",
+        stderr=_leer_fixture("cdparanoia_Q_5_pistas.txt"),
     )
 
 
@@ -147,8 +144,8 @@ def _fake_run_datos(*args, **kwargs):
     return subprocess.CompletedProcess(
         args=args,
         returncode=0,
-        stdout=_leer_fixture("cdparanoia_Q_datos.txt"),
-        stderr="",
+        stdout="",
+        stderr=_leer_fixture("cdparanoia_Q_datos.txt"),
     )
 
 
