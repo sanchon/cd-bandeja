@@ -266,3 +266,24 @@ def test_consultar_error_de_red_lanza(monkeypatch):
     monkeypatch.setattr(mb, "_esperar_tasa", lambda: None)
     with pytest.raises(OSError):
         mb.consultar_discid("x", "1+1+100+150")
+
+
+def test_numero_de_disco_entre_los_cd():
+    # CD+DVD con el DVD primero: el CD es el disco 1 de 1, no el 2.
+    resp = copy.deepcopy(_cargar_fixture("discid_un_disco.json"))
+    r = resp["releases"][0]
+    resp["releases"] = [r]
+    m = next(m for m in r["media"] if any(d["id"] == ".MaqDLotP30XHeibu5Neig4bQNg-" for d in m.get("discs", [])))
+    r["media"] = [{"format": "DVD-Video", "position": 1, "discs": [], "tracks": []}, m]
+    m["position"] = 2
+    a = album_desde_discid(resp, ".MaqDLotP30XHeibu5Neig4bQNg-")
+    assert (a.medio, a.medios_total) == (1, 1)
+
+
+def test_prefiere_edicion_ya_en_la_bandeja():
+    resp = copy.deepcopy(_cargar_fixture("discid_doble_disco.json"))
+    candidatas = [r for r in resp["releases"] if _con_disco(r) and len(r["media"]) == 2]
+    assert len(candidatas) >= 2
+    preferida = candidatas[-1]["id"]
+    assert album_desde_discid(resp, DOBLE).release_id != preferida
+    assert album_desde_discid(resp, DOBLE, preferidas={preferida}).release_id == preferida

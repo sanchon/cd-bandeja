@@ -88,6 +88,13 @@ def normalizar(texto: str) -> str:
 
     texto = _RE_GRUPO.sub(_filtrar_grupo, texto)
 
+    # Coletilla tras un guion: «Abbey Road - Remastered 2009»
+    m = re.search(r"\s+-\s+(.*)$", texto)
+    if m:
+        palabras = set(re.findall(r"\w+", m.group(1)))
+        if palabras & _CLAVES_REEDICION or any(p.startswith("remaster") for p in palabras):
+            texto = texto[:m.start()]
+
     # Reducir lo que no sea alfanumérico a un espacio
     # (\w con Unicode: conserva letras de cualquier alfabeto, no solo a-z)
     texto = re.sub(r'[\W_]+', ' ', texto)

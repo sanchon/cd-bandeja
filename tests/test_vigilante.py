@@ -146,7 +146,7 @@ def test_doble_disco_mismo_album(tmp_path):
 
 def test_red_caida_no_lo_da_por_desconocido(tmp_path):
     f = Falsas(red_caida=True)
-    with pytest.raises(OSError):
+    with pytest.raises(Exception):
         procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
     assert not list(tmp_path.iterdir()) or not (tmp_path / "CD desconocido").exists()
 
@@ -175,3 +175,68 @@ def test_nunca_expulsa(tmp_path):
     assert not any("eject" in str(c) for c in f.comandos)
     fuente = (Path(__file__).parent.parent / "cd_bandeja").rglob("*.py")
     assert not any("eject" in p.read_text() for p in fuente)
+
+
+# --- Revisión final -----------------------------------------------------------
+
+from cd_bandeja.vigilante import Bandeja, ErrorRed  # noqa: E402
+
+
+def test_fallo_de_red_es_error_red(tmp_path):
+    f = Falsas(red_caida=True)
+    with pytest.raises(ErrorRed):
+        procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+
+
+def test_otro_oserror_no_se_toma_por_red(tmp_path):
+    f = Falsas(resp=_fixture("discid_un_disco.json"))
+    d = f.deps()
+
+    def sin_permiso(*a, **k):
+        raise PermissionError("/salida")
+
+    d.codificar = sin_permiso
+    with pytest.raises(PermissionError) as exc:
+        procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", d, AHORA)
+    assert not isinstance(exc.value, ErrorRed)
+
+
+def test_retirado_devuelve_retirado(tmp_path):
+    f = Falsas(resp=_fixture("discid_un_disco.json"), ripeo={2: "fallo"}, presente=False)
+    r = procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    assert r == "retirado"
+    g = Falsas(resp=_fixture("discid_un_disco.json"))
+    assert procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", g.deps(), AHORA) == "hecho"
+
+
+def test_bandeja_reanuda_si_se_reinserta_rapido():
+    b = Bandeja()
+    assert b.vuelta(Disco(ABBEY, "t", 17)) == "procesar"
+    b.terminado(ABBEY, "retirado")
+    # el bucle no llegó a ver la bandeja vacía: vuelve a procesar igualmente
+    assert b.vuelta(Disco(ABBEY, "t", 17)) == "procesar"
+    b.terminado(ABBEY, "hecho")
+    assert b.vuelta(Disco(ABBEY, "t", 17)) == "nada"
+
+
+def test_bandeja_registra_una_vez_el_disco_sin_audio():
+    b = Bandeja()
+    assert b.vuelta(Disco("datos", "t", 0)) == "ignorar"
+    assert b.vuelta(Disco("datos", "t", 0)) == "nada"
+    assert b.vuelta(None) == "vacia"
+    assert b.vuelta(None) == "nada"
+
+
+def test_doble_disco_prefiere_la_edicion_del_disco_1(tmp_path):
+    import copy
+    resp = _fixture("discid_doble_disco.json")
+    procesar_disco(Disco(WALL_1, "toc", 13), tmp_path, "/dev/sr0", Falsas(resp=resp).deps(), AHORA)
+    # Para el disco 2, MusicBrainz pone primero otra edición equivalente
+    resp2 = copy.deepcopy(resp)
+    rid = cargar(buscar_por_discid(tmp_path, WALL_1)).album["release_id"]
+    original = next(r for r in resp2["releases"] if r["id"] == rid)
+    otra = copy.deepcopy(original)
+    otra["id"] = "otra-edicion"
+    resp2["releases"].insert(0, otra)
+    procesar_disco(Disco(WALL_2, "toc", 13), tmp_path, "/dev/sr0", Falsas(resp=resp2).deps(), AHORA)
+    assert buscar_por_discid(tmp_path, WALL_2) == buscar_por_discid(tmp_path, WALL_1)

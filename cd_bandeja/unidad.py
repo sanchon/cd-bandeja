@@ -116,8 +116,8 @@ def leer_disco(
     Returns
     -------
     Disco | None
-        Un :class:`Disco` si hay un CD de audio en la bandeja, o ``None`` si
-        no hay disco o no tiene pistas de audio (CD de datos, DVD).
+        Un :class:`Disco` si hay un disco en la bandeja (``pistas=0`` si no
+        tiene audio: CD de datos, DVD), o ``None`` si no hay disco.
     """
     # Leer la TOC con discid
     try:
@@ -137,10 +137,8 @@ def leer_disco(
     # cdparanoia escribe la tabla de pistas en stderr
     pistas_audio = contar_pistas_audio((proc.stdout or "") + (proc.stderr or ""))
 
-    if pistas_audio == 0:
-        # CD de datos o DVD: sin pistas de audio
-        return None
-
+    # CD de datos o DVD: Disco con pistas=0 (el vigilante lo ignora y lo
+    # registra una sola vez).
     return Disco(
         disc_id=d.id,
         toc=d.toc_string,

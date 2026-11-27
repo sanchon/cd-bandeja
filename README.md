@@ -8,7 +8,7 @@ Meter un CD de audio en el grabador USB de srv3 (Samsung SE-208, puerto 3) y que
 |---|---|
 | Contenedor `cd-bandeja` (`cd_bandeja/vigilante.py`) | Mira la unidad cada 5 s. Al llegar un CD de audio lo identifica en MusicBrainz (`musicbrainz.py`), ripea pista a pista con cdparanoia (`ripear.py`), codifica a ALAC con etiquetas y portada (`codificar.py`) y avisa a Jellyfin tras cada pista (`jellyfin.py`) |
 | Eslabón nocturno `cd_bandeja` ([`procesos-planificados/cd-bandeja/`](../procesos-planificados/cd-bandeja/)) | Copia a Apple Music los álbumes con el favorito de `hugo` y borra los que llevan más de 7 días |
-| Monit `cd_bandeja_latido` | Avisa si el vigilante deja de latir (`/opt/dockerapps/cd-bandeja/latido`, cada 30 s desde un hilo propio) |
+| Monit `cd_bandeja_latido` | Avisa si el vigilante deja de latir (`/opt/dockerapps/cd-bandeja/latido`, cada 30 s desde un hilo propio). El vigilante **para el latido a propósito** si un disco falla por algo que no es la red (permisos, disco lleno…), para que el fallo llegue por correo; vuelve con el siguiente disco bueno |
 
 **Nunca saca el disco de la unidad**, por decisión de Hugo. Hay un test que lo comprueba.
 
@@ -25,8 +25,10 @@ Meter un CD de audio en el grabador USB de srv3 (Samsung SE-208, puerto 3) y que
 - **Disco sacado a medias:** lo ripeado se queda y al volver a meterlo sigue por donde iba.
 - **Disco rayado:** cada pista se lee primero con `cdparanoia -X`. Si falla, se reintenta sin `-X` y la pista queda marcada «con errores». Si tampoco sale, se marca y se pasa a la siguiente. Un álbum con errores no pasa a Apple Music.
 - **Disco desconocido:** si MusicBrainz no lo conoce, se usa el CD-Text si lo hay. Si no, se guarda como «CD desconocido (AAAA-MM-DD HH:MM)». Si MusicBrainz no responde, se reintenta cada 60 s y, tras 3 fallos, se sigue como desconocido. Al volver a meterlo se consulta de nuevo y, si ya lo conoce, se rehace con sus datos.
-- **Elección de edición:** solo entran las ediciones que contienen ese disc ID. Entre ellas gana la de menos CD (para no elegir una caja), luego la que tiene portada, y luego el orden de MusicBrainz.
-- **CD de datos o DVD:** se ignora.
+- **Elección de edición:** solo entran las ediciones que contienen ese disc ID. Entre ellas gana primero la de un álbum que ya está en la bandeja (para que los discos de un álbum doble caigan juntos), luego la de menos CD (para no elegir una caja), luego la que tiene portada, y luego el orden de MusicBrainz.
+- **CD de datos o DVD:** se ignora y queda una línea «disco ignorado (sin audio)» en el log.
+- **Sacarlo y volver a meterlo deprisa** (antes de que el bucle vea la bandeja vacía) también reanuda.
+- Al arrancar se vacía `.trabajo/` (restos de una parada a medias).
 
 ## Operación
 

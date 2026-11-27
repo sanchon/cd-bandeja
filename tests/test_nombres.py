@@ -31,3 +31,9 @@ def test_normalizar_coletilla_como_palabra():
 
 def test_truncado_no_deja_punto_final():
     assert not nombre_seguro("a" * 119 + ". b").endswith((".", " "))
+
+
+def test_normalizar_coletilla_tras_guion():
+    assert normalizar("Abbey Road - Remastered 2009") == normalizar("Abbey Road")
+    assert normalizar("Live - Deluxe Edition") == "live"
+    assert normalizar("Rock - Paper") == "rock paper"   # un guion sin coletilla se conserva

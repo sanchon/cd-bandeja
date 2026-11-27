@@ -172,9 +172,10 @@ def test_leer_disco_sin_disco():
 
 
 def test_leer_disco_sin_audio():
-    """Un CD de datos (0 pistas de audio) devuelve None."""
+    """Un CD de datos (0 pistas de audio) devuelve un Disco con pistas=0: el
+    vigilante lo registra una vez como «disco ignorado (sin audio)»."""
     def fake_leer(dev, features=None):
         return _FakeDisc("data000disc", "1+100+200", 2)  # 2 tracks, pero de datos
 
     disco = leer_disco("/dev/fake", run=_fake_run_datos, leer=fake_leer)
-    assert disco is None
+    assert disco is not None and disco.pistas == 0 and disco.disc_id == "data000disc"

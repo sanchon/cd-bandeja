@@ -120,7 +120,8 @@ def _es_cd(medio: dict) -> bool:
     return "CD" in formato and "DVD" not in formato
 
 
-def album_desde_discid(resp: dict, disc_id: str) -> Album | None:
+def album_desde_discid(resp: dict, disc_id: str,
+                       preferidas: frozenset[str] | set[str] = frozenset()) -> Album | None:
     """Extrae un :class:`Album` de la respuesta JSON de MusicBrainz.
 
     Elige la primera edición (*release*) cuyo
@@ -158,18 +159,23 @@ def album_desde_discid(resp: dict, disc_id: str) -> Album | None:
                 return medio
         return None
 
+    # *preferidas*: ediciones de álbumes ya presentes en la bandeja, para que
+    # los discos de un mismo álbum caigan en la misma edición.
     candidatas = [
-        (len([m for m in r.get("media", []) if _es_cd(m)]),
+        (0 if r.get("id") in preferidas else 1,
+         len([m for m in r.get("media", []) if _es_cd(m)]),
          0 if r.get("cover-art-archive", {}).get("front") is True else 1,
          orden, r)
         for orden, r in enumerate(releases) if _medio_del_disco(r) is not None
     ]
     if not candidatas:
         return None
-    _, _, _, elegida = min(candidatas, key=lambda c: c[:3])
+    elegida = min(candidatas, key=lambda c: c[:4])[4]
     media = elegida.get("media", [])
     medio_encontrado = _medio_del_disco(elegida)
-    posicion_medio: int = medio_encontrado.get("position", 1)
+    # Número de disco = orden entre los CD (un DVD delante no cuenta).
+    cds = [m for m in media if _es_cd(m)]
+    posicion_medio: int = next((i for i, m in enumerate(cds, 1) if m is medio_encontrado), 1)
 
     # Extraer pistas
     pistas: list[Pista] = []
