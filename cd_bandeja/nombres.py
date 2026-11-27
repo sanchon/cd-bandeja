@@ -22,8 +22,8 @@ _RE_PROHIBIDOS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 # Palabras clave que indican una coletilla de reedición que debe eliminarse
 # en la normalización (case-insensitive).
 _CLAVES_REEDICION = frozenset({
-    "remaster", "deluxe", "edition", "edición",
-    "anniversary", "version", "versión", "mono", "stereo",
+    "remaster", "deluxe", "edition", "edicion",
+    "anniversary", "version", "mono", "stereo",
 })
 
 # Expresión regular para encontrar grupos entre paréntesis o corchetes.
@@ -52,9 +52,10 @@ def nombre_seguro(texto: str, max_len: int = 120) -> str:
     if nombre_base in _RESERVADOS_WINDOWS:
         resultado = "_" + resultado
 
-    # Truncar a max_len
+    # Truncar a max_len (y volver a quitar puntos/espacios finales que el
+    # corte haya dejado al descubierto)
     if len(resultado) > max_len:
-        resultado = resultado[:max_len]
+        resultado = resultado[:max_len].rstrip(". ") or "_"
 
     return resultado
 
@@ -78,14 +79,18 @@ def normalizar(texto: str) -> str:
     # Quitar grupos (...)/[...] cuyo contenido incluya una clave de reedición
     def _filtrar_grupo(m: re.Match) -> str:
         contenido = m.group(0)[1:-1]  # sin los paréntesis/corchetes
-        if any(clave in contenido.casefold() for clave in _CLAVES_REEDICION):
+        # Palabra completa ("mono" no casa con "Monolith"); "remaster" admite
+        # sufijos (remastered, remasterizado). El texto ya va sin tildes.
+        palabras = set(re.findall(r"\w+", contenido.casefold()))
+        if palabras & _CLAVES_REEDICION or any(p.startswith("remaster") for p in palabras):
             return ""
         return m.group(0)
 
     texto = _RE_GRUPO.sub(_filtrar_grupo, texto)
 
     # Reducir lo que no sea alfanumérico a un espacio
-    texto = re.sub(r'[^a-z0-9]+', ' ', texto)
+    # (\w con Unicode: conserva letras de cualquier alfabeto, no solo a-z)
+    texto = re.sub(r'[\W_]+', ' ', texto)
 
     # Recortar espacios sobrantes
     texto = texto.strip()
