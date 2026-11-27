@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import shutil
 import sys
+import threading
 import time
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -212,11 +213,22 @@ def main() -> None:  # pragma: no cover - se prueba con el contenedor (tarea 9)
         avisar=lambda rel: bool(url and clave) and jellyfin.avisar(url, clave, f"{jf_raiz}/{rel}"),
         disco_presente=presente,
     )
+    # Latido en un hilo aparte: ripear un disco rayado puede bloquear el bucle
+    # durante mucho rato (hasta 2 × 15 min por pista) y Monit daría una falsa
+    # alarma. El hilo muere con el proceso, que es lo que vigila Monit.
+    def latir() -> None:
+        while True:
+            try:
+                latido.parent.mkdir(parents=True, exist_ok=True)
+                latido.write_text(datetime.now().isoformat() + "\n")
+            except OSError as exc:
+                log(f"no puedo escribir el latido: {exc}")
+            time.sleep(30)
+
+    threading.Thread(target=latir, daemon=True).start()
     log(f"vigilando {patron} → {raiz}")
     ultimo, fallos_red = None, 0
     while True:
-        latido.parent.mkdir(parents=True, exist_ok=True)
-        latido.write_text(datetime.now().isoformat() + "\n")
         dev = unidad.resolver_dispositivo(patron)
         disco = unidad.leer_disco(dev) if dev else None
         if disco is None:
