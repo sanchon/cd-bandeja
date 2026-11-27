@@ -1,0 +1,27 @@
+# Contenedor "cd-bandeja": vigila la bandeja de CD/DVD, detecta CDs de audio,
+# los identifica en MusicBrainz, los ripea a ALAC con cdparanoia + ffmpeg y
+# los deja en la biblioteca "CD en la bandeja" de Jellyfin.
+# Imagen aparte de microserver-local porque necesita cdparanoia, ffmpeg y
+# libdiscid (paquetes de sistema). Local, como vinilo-local: WUD no la vigila.
+# Contexto: ./cd-bandeja
+#   docker build --target test -t cd-bandeja-test cd-bandeja
+#   docker compose build cd-bandeja && docker compose up -d cd-bandeja
+FROM python:3.12-slim AS base
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        cdparanoia libdiscid0 libcdio-utils ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --disable-pip-version-check --root-user-action=ignore \
+        -r /tmp/requirements.txt
+
+FROM base AS test
+RUN pip install --no-cache-dir --disable-pip-version-check --root-user-action=ignore \
+        pytest==9.2.0
+COPY . /app
+WORKDIR /app
+CMD ["python", "-m", "pytest", "-q", "/app/tests"]
+
+FROM base AS final
+COPY . /app
+WORKDIR /app
+CMD ["python", "-I", "-u", "-m", "cd_bandeja.vigilante"]
