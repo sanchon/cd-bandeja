@@ -1,0 +1,11 @@
+cdparanoia III release 10.2 (September 11th, 2008)
+
+Table of contents (audio tracks only):
+track        length               begin        copy pre ch
+===========================================================
+  1.    18295 [04:03.70]        0 [00:00.00]    no   no  2
+  2.    20150 [04:28.50]    18295 [04:03.70]    no   no  2
+  3.    21477 [04:46.27]    38445 [08:32.45]    no   no  2
+  4.    15620 [03:28.20]    59922 [13:18.72]    no   no  2
+  5.    22430 [04:59.05]    75542 [16:46.67]    no   no  2
+TOTAL   97972 [21:46.22]    (audio only)

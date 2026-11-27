@@ -1,0 +1,6 @@
+cdparanoia III release 10.2 (September 11th, 2008)
+
+Table of contents (audio tracks only):
+track        length               begin        copy pre ch
+===========================================================
+TOTAL    0 [00:00.00]    (audio only)
