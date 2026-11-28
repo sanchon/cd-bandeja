@@ -75,7 +75,7 @@ class Falsas:
         self.comandos.append(("ripear", dev, n))
         self.huellas_recibidas.append(huellas)
         self.totales.append(total)
-        r = self.ripeo.get(n, "ok")
+        r = self.ripeo.get(n, "verificada" if huellas else "ok")
         if r != "fallo":
             Path(wav).write_bytes(b"RIFF")
             self.ripeadas.append(n)
@@ -392,3 +392,15 @@ def test_reinsertar_desconocido_que_shazam_ya_reconoce(tmp_path):
     procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", g.deps(), AHORA)
     assert g.oidos == 1                         # una sola escucha, no dos
     assert [p.parent.name for p in tmp_path.rglob(".cd-bandeja.json")] == ["Abbey Road"]
+
+
+def test_tirada_que_accuraterip_no_tiene_deja_de_leer_dos_veces(tmp_path, capsys):
+    # The Best of Sade (2026-11-28): AccurateRip conocía el disco pero no esa
+    # tirada; ni la rápida ni la paranoica coincidían y cada pista se leía dos
+    # veces. Tras una paranoica limpia sin coincidencia, el resto va sin huellas.
+    f = Falsas(resp=_fixture("discid_un_disco.json"), ripeo={1: "ok"})
+    f.huellas = [{1}] * 17
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    assert f.huellas_recibidas[0] == f.huellas
+    assert f.huellas_recibidas[1:] == [None] * 16
+    assert "AccurateRip no tiene esta tirada" in capsys.readouterr().out

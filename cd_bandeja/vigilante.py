@@ -245,6 +245,11 @@ def procesar_disco(disco: Disco, raiz: Path, dev: str, deps: Deps, ahora: dateti
         n = pista.numero
         wav = trabajo / f"pista-{n:02d}.wav"
         r = deps.ripear(dev, n, wav, huellas, disco.pistas)
+        if huellas and r == "ok":
+            # Paranoia limpia y aun así sin coincidencia: AccurateRip conoce el
+            # disco pero no esta tirada. No vale la pena leer dos veces el resto.
+            log("AccurateRip no tiene esta tirada del disco: el resto, con paranoia")
+            huellas = None
         if r == "fallo":
             wav.unlink(missing_ok=True)
             if not deps.disco_presente(dev):
