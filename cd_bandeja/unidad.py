@@ -222,21 +222,29 @@ def leer_cdtext(dev: str, run=subprocess.run) -> dict | None:
 # ── Abrir la bandeja ───────────────────────────────────────────────────────
 
 CDROMEJECT = 0x5309
+CDROM_LOCKDOOR = 0x5329
 
 
-def expulsar(dev: str) -> None:
-    """Abre la bandeja (ioctl CDROMEJECT). Un fallo solo se registra."""
+def expulsar(dev: str, ioctl=None, abrir=None, cerrar=None) -> bool:
+    """Abre la bandeja: desbloquea la puerta (tras leer queda bloqueada y
+    CDROMEJECT devuelve ≠0 sin error) y expulsa. Un fallo solo se registra."""
     import fcntl
     import os
 
+    ioctl, abrir, cerrar = ioctl or fcntl.ioctl, abrir or os.open, cerrar or os.close
     try:
-        fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
+        fd = abrir(dev, os.O_RDONLY | os.O_NONBLOCK)
         try:
-            fcntl.ioctl(fd, CDROMEJECT)
+            ioctl(fd, CDROM_LOCKDOOR, 0)
+            r = ioctl(fd, CDROMEJECT, 0)
         finally:
-            os.close(fd)
+            cerrar(fd)
     except OSError as e:
-        print(f"no pude abrir la bandeja: {e}", flush=True)
+        r = e
+    if r != 0:
+        print(f"no pude abrir la bandeja: {r}", flush=True)
+        return False
+    return True
 
 
 # ── Para Shazam: duraciones y fragmentos ───────────────────────────────────

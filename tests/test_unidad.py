@@ -217,3 +217,24 @@ def test_leer_fragmento_sin_paranoia_del_centro():
     assert vistos[-1] == ["cdparanoia", "-Z", "-d", "/dev/sr0", "2[0:30.00]-2[0:42.00]", "/t/f.wav"]
     leer_fragmento("/dev/sr0", 3, "/t/f.wav", duracion=20, run=run)       # pista corta
     assert vistos[-1][4] == "3[0:00.00]-3[0:12.00]"
+
+
+def test_expulsar_desbloquea_antes_y_comprueba(capsys):
+    # 2026-11-28: tras ripear, CDROMEJECT devolvía 2 (puerta bloqueada) sin
+    # lanzar error y la bandeja no se abría; desbloqueando antes, sí.
+    from cd_bandeja import unidad
+    llamadas = []
+
+    def ioctl(fd, op, arg=0):
+        llamadas.append(op)
+        return 0
+
+    assert unidad.expulsar("/dev/sr0", ioctl=ioctl, abrir=lambda d, f: 7, cerrar=lambda fd: None)
+    assert llamadas == [unidad.CDROM_LOCKDOOR, unidad.CDROMEJECT]
+
+    def ioctl_que_no_abre(fd, op, arg=0):
+        return 2 if op == unidad.CDROMEJECT else 0
+
+    assert not unidad.expulsar("/dev/sr0", ioctl=ioctl_que_no_abre, abrir=lambda d, f: 7,
+                               cerrar=lambda fd: None)
+    assert "no pude abrir la bandeja" in capsys.readouterr().out
