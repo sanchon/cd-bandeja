@@ -57,6 +57,8 @@ class Deps:
     # Shazam (CD que MusicBrainz no conoce): álbum por fragmentos y pista a pista
     por_oido: Callable[[Disco, str], Album | None] = lambda disco, dev: None
     oir_pista: Callable[[Path, int], dict | None] = lambda wav, n: None
+    # Añadir la pista a la cola de quien ya escucha el álbum (ruta relativa)
+    encolar: Callable[[str], None] = lambda ruta: None
 
 
 class ErrorRed(Exception):
@@ -293,6 +295,7 @@ def procesar_disco(disco: Disco, raiz: Path, dev: str, deps: Deps, ahora: dateti
         est.guardar(dir_album, e)
         if not deps.avisar(str(destino.relative_to(raiz))):
             log("aviso a Jellyfin fallido (lo verá en su próximo escaneo)")
+        deps.encolar(str(destino.relative_to(raiz)))
     errores = len(info["con_errores"])
     log("disco terminado" + (f" con {errores} pistas con errores" if errores else "")
         + "; abro la bandeja")
@@ -335,6 +338,15 @@ def main() -> None:  # pragma: no cover - se prueba con el contenedor (tarea 9)
         return shazam.album_por_shazam(oidos, durs, musicbrainz.buscar_ediciones,
                                        musicbrainz.edicion)
 
+    def encolar(rel: str) -> None:
+        # En un hilo: esperar a que Jellyfin indexe la pista no frena el ripeo.
+        def tarea() -> None:
+            n = jellyfin.encolar(url, clave, f"{jf_raiz}/{rel}")
+            if n:
+                log(f"añadida a la cola de {n} reproducción(es) en curso: {Path(rel).name}")
+        if url and clave:
+            threading.Thread(target=tarea, daemon=True).start()
+
     deps = Deps(
         consultar=musicbrainz.consultar_discid, portada=musicbrainz.portada,
         cdtext=unidad.leer_cdtext,
@@ -345,6 +357,7 @@ def main() -> None:  # pragma: no cover - se prueba con el contenedor (tarea 9)
         disco_presente=presente,
         huellas=lambda disco: accuraterip.consultar(disco.toc, disco.pistas),
         expulsar=unidad.expulsar,
+        encolar=encolar,
         por_oido=por_oido,
         oir_pista=lambda wav, n: shazam.reconocer_pista(wav),
         letra=lambda album, pista, s: letras.buscar(pista.artista or album.artista, pista.titulo,

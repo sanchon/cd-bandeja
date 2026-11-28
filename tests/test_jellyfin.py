@@ -50,3 +50,66 @@ def test_no_confunde_prefijos_de_ruta():
     red = Red()
     assert not jellyfin.avisar("http://jf:8101", "C", "/media/descargas/cd-bandeja-otra/a.m4a",
                                abrir=red)
+
+
+# --- Añadir a la cola de quien está escuchando el álbum -----------------------
+
+RUTA = "/media/descargas/cd-bandeja/Sade/The Best of Sade/03 Smooth Operator.m4a"
+
+
+class Jellyfin:
+    """Jellyfin falso: la pista nueva aparece tras *tarda* consultas."""
+
+    def __init__(self, sesiones, tarda=0):
+        self.sesiones, self.tarda, self.post = sesiones, tarda, []
+
+    def __call__(self, req, timeout=None):
+        url = req.full_url
+        if req.get_method() == "POST":
+            self.post.append(url)
+            return io.BytesIO(b"")
+        if "/Items?" in url:
+            self.tarda -= 1
+            items = [] if self.tarda >= 0 else [
+                {"Id": "p3", "AlbumId": "alb", "Path": RUTA},
+                {"Id": "p2", "AlbumId": "alb", "Path": RUTA.replace("03 Smooth", "02 Hang")}]
+            return io.BytesIO(json.dumps({"Items": items}).encode())
+        if "/Sessions" in url:
+            return io.BytesIO(json.dumps(self.sesiones).encode())
+        if url.endswith("/Library/VirtualFolders"):
+            return io.BytesIO(json.dumps(BIBLIOTECAS).encode())
+        raise AssertionError(url)
+
+
+def _sesion(id_, album, cola, remota=True):
+    return {"Id": id_, "SupportsRemoteControl": remota,
+            "NowPlayingItem": {"Id": cola[0], "AlbumId": album} if album else None,
+            "NowPlayingQueue": [{"Id": i} for i in cola]}
+
+
+def test_encolar_en_quien_escucha_el_album():
+    jf = Jellyfin([_sesion("s1", "alb", ["p1", "p2"]),
+                   _sesion("s2", "otro", ["x"]),
+                   _sesion("s3", None, []),
+                   _sesion("s4", "alb", ["p1", "p2", "p3"])], tarda=2)    # ya la tiene
+    n = jellyfin.encolar("http://jf:8101", "C", RUTA, abrir=jf, esperar=lambda s: None)
+    assert n == 1
+    assert jf.post == ["http://jf:8101/Sessions/s1/Playing?playCommand=PlayLast&itemIds=p3"]
+
+
+def test_encolar_sin_nadie_escuchando_no_hace_nada():
+    jf = Jellyfin([_sesion("s2", "otro", ["x"])])
+    assert jellyfin.encolar("http://jf:8101", "C", RUTA, abrir=jf, esperar=lambda s: None) == 0
+    assert jf.post == []
+
+
+def test_encolar_si_la_pista_no_aparece_se_rinde():
+    jf = Jellyfin([_sesion("s1", "alb", ["p1"])], tarda=99)
+    esperas = []
+    assert jellyfin.encolar("http://jf:8101", "C", RUTA, abrir=jf, esperar=esperas.append) == 0
+    assert jf.post == [] and len(esperas) >= 5
+
+
+def test_encolar_sin_red_es_cero():
+    assert jellyfin.encolar("http://jf:8101", "C", RUTA, abrir=Red(caida=True),
+                            esperar=lambda s: None) == 0

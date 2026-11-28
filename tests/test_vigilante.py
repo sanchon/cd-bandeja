@@ -37,6 +37,7 @@ class Falsas:
         self.letras, self.letras_pedidas = {}, []
         self.expulsiones = []
         self.oidos, self.album_oido, self.pistas_oidas = 0, None, {}
+        self.encoladas = []
 
     def deps(self):
         return Deps(
@@ -45,7 +46,11 @@ class Falsas:
             avisar=self.avisar, disco_presente=lambda dev: self.presente,
             huellas=self.pedir_huellas, letra=self.pedir_letra,
             expulsar=self.expulsar, por_oido=self.por_oido, oir_pista=self.oir_pista,
+            encolar=self.encolar,
         )
+
+    def encolar(self, ruta):
+        self.encoladas.append(ruta)
 
     def por_oido(self, disco, dev):
         self.oidos += 1
@@ -404,3 +409,10 @@ def test_tirada_que_accuraterip_no_tiene_deja_de_leer_dos_veces(tmp_path, capsys
     assert f.huellas_recibidas[0] == f.huellas
     assert f.huellas_recibidas[1:] == [None] * 16
     assert "AccurateRip no tiene esta tirada" in capsys.readouterr().out
+
+
+def test_cada_pista_se_encola_tras_el_aviso(tmp_path):
+    # Quien ya está escuchando el álbum en Jellyfin la recibe al final de su cola.
+    f = Falsas(resp=_fixture("discid_un_disco.json"))
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    assert f.encoladas == f.avisos and len(f.encoladas) == 17
