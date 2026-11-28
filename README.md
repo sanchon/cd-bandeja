@@ -10,7 +10,7 @@ Meter un CD de audio en el grabador USB de srv3 (Samsung SE-208, puerto 3) y que
 | Eslabón nocturno `cd_bandeja` ([`procesos-planificados/cd-bandeja/`](../procesos-planificados/cd-bandeja/)) | Copia a Apple Music los álbumes con el favorito de `hugo` y borra los que llevan más de 7 días |
 | Monit `cd_bandeja_latido` | Avisa si el vigilante deja de latir (`/opt/dockerapps/cd-bandeja/latido`, cada 30 s desde un hilo propio). El vigilante **para el latido a propósito** si un disco falla por algo que no es la red (permisos, disco lleno…), para que el fallo llegue por correo; vuelve con el siguiente disco bueno |
 
-**Nunca saca el disco de la unidad**, por decisión de Hugo. Hay un test que lo comprueba.
+**Al terminar un disco abre la bandeja** (también si alguna pista salió con errores: para reintentarla basta con volver a meterlo; un disco ya completo se abre enseguida). No la abre si el disco se retira a medias ni si falla MusicBrainz. Hugo lo pidió el 2026-11-28; el diseño original de la issue #6 decía lo contrario.
 
 ## Dónde queda cada cosa
 

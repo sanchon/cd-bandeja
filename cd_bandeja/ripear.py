@@ -5,7 +5,7 @@ paranoia (``-Z``, ~4,5× en el SE-208 frente a ~2× con paranoia) y se compara
 la huella: si coincide, la pista es exacta y se acabó. Si no coincide, o no
 hay huellas, se sigue como siempre: ``-X`` (abortar ante errores de lectura)
 y, si falla, sin ``-X`` (aceptar imperfecciones). Toda lectura va corregida
-con el desfase de la unidad (``-O``). Nunca se expulsa el disco (sin ``-e``).
+con el desfase de la unidad (``-O``). cdparanoia no abre la bandeja (sin ``-e``): eso lo decide el vigilante.
 """
 
 from __future__ import annotations

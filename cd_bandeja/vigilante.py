@@ -1,9 +1,9 @@
 """Vigilante de la bandeja: al meter un CD de audio lo identifica, lo ripea
 pista a pista a ALAC y avisa a Jellyfin tras cada pista.
 
-Nunca saca el disco de la unidad (lo pidió Hugo): el CD se queda dentro hasta
-que él lo retire. Si lo retira a medias, lo hecho se queda y al volver a
-meterlo se sigue por lo que falte.
+Al terminar un disco abre la bandeja (Hugo cambió de idea el 2026-11-28; al
+principio no la quería abrir nunca). Si lo retira a medias, lo hecho se queda
+y al volver a meterlo se sigue por lo que falte.
 
 Variables de entorno (main):
   CD_BANDEJA_DISPOSITIVO   glob del grabador en /dev/disk/by-id
@@ -53,6 +53,7 @@ class Deps:
     # Letra de LrcLib: (texto, ".lrc" | ".txt") o None; recibe la duración en s
     letra: Callable[[Album, Pista, float | None], tuple[str, str] | None] = \
         lambda album, pista, segundos: None
+    expulsar: Callable[[str], None] = lambda dev: None   # abre la bandeja
 
 
 class ErrorRed(Exception):
@@ -258,6 +259,10 @@ def procesar_disco(disco: Disco, raiz: Path, dev: str, deps: Deps, ahora: dateti
         est.guardar(dir_album, e)
         if not deps.avisar(str(destino.relative_to(raiz))):
             log("aviso a Jellyfin fallido (lo verá en su próximo escaneo)")
+    errores = len(info["con_errores"])
+    log("disco terminado" + (f" con {errores} pistas con errores" if errores else "")
+        + "; abro la bandeja")
+    deps.expulsar(dev)
     return "hecho"
 
 
@@ -290,6 +295,7 @@ def main() -> None:  # pragma: no cover - se prueba con el contenedor (tarea 9)
         avisar=lambda rel: bool(url and clave) and jellyfin.avisar(url, clave, f"{jf_raiz}/{rel}"),
         disco_presente=presente,
         huellas=lambda disco: accuraterip.consultar(disco.toc, disco.pistas),
+        expulsar=unidad.expulsar,
         letra=lambda album, pista, s: letras.buscar(pista.artista or album.artista, pista.titulo,
                                                     album.titulo, s),
     )

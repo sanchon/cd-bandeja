@@ -179,3 +179,19 @@ def test_leer_disco_sin_audio():
 
     disco = leer_disco("/dev/fake", run=_fake_run_datos, leer=fake_leer)
     assert disco is not None and disco.pistas == 0 and disco.disc_id == "data000disc"
+
+
+def test_cdtext_que_no_llega_es_sin_cdtext():
+    # El 2026-11-28 cd-info tardó más de 30 s con un CD desconocido y el
+    # vigilante lo tomó por un fallo grave (paró el latido).
+    import subprocess
+    from cd_bandeja.unidad import leer_cdtext
+
+    def lento(*a, **k):
+        raise subprocess.TimeoutExpired(cmd=a[0], timeout=k.get("timeout"))
+
+    def roto(*a, **k):
+        raise OSError("no existe cd-info")
+
+    assert leer_cdtext("/dev/sr0", run=lento) is None
+    assert leer_cdtext("/dev/sr0", run=roto) is None

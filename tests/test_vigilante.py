@@ -35,6 +35,7 @@ class Falsas:
         self.huellas, self.huellas_pedidas, self.huellas_recibidas = None, 0, []
         self.totales = []
         self.letras, self.letras_pedidas = {}, []
+        self.expulsiones = []
 
     def deps(self):
         return Deps(
@@ -42,7 +43,12 @@ class Falsas:
             cdtext=lambda dev: None, ripear=self.ripear, codificar=self.codificar,
             avisar=self.avisar, disco_presente=lambda dev: self.presente,
             huellas=self.pedir_huellas, letra=self.pedir_letra,
+            expulsar=self.expulsar,
         )
+
+    def expulsar(self, dev):
+        self.comandos.append(("expulsar", dev))
+        self.expulsiones.append(dev)
 
     def pedir_letra(self, album, pista, segundos):
         self.letras_pedidas.append((pista.numero, segundos))
@@ -183,12 +189,34 @@ def test_desconocido_se_reidentifica_al_reinsertar(tmp_path):
     assert len(g.ripeadas) == 17
 
 
-def test_nunca_expulsa(tmp_path):
+def test_abre_la_bandeja_al_terminar(tmp_path):
+    # Hugo cambió de idea el 2026-11-28: al acabar, la bandeja se abre.
+    f = Falsas(resp=_fixture("discid_un_disco.json"), ripeo={3: "con_errores"})
+    assert procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA) == "hecho"
+    assert f.expulsiones == ["/dev/sr0"]
+    assert f.comandos[-1] == ("expulsar", "/dev/sr0")       # después de la última pista
+
+
+def test_disco_ya_completo_se_abre_enseguida(tmp_path):
     f = Falsas(resp=_fixture("discid_un_disco.json"))
     procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
-    assert not any("eject" in str(c) for c in f.comandos)
-    fuente = (Path(__file__).parent.parent / "cd_bandeja").rglob("*.py")
-    assert not any("eject" in p.read_text() for p in fuente)
+    g = Falsas(resp=_fixture("discid_un_disco.json"))
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", g.deps(), AHORA)
+    assert g.expulsiones == ["/dev/sr0"] and g.ripeadas == []
+
+
+def test_no_abre_si_se_retira_o_falla_la_red(tmp_path):
+    f = Falsas(resp=_fixture("discid_un_disco.json"), ripeo={2: "fallo"}, presente=False)
+    assert procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA) == "retirado"
+    g = Falsas(red_caida=True)
+    with pytest.raises(ErrorRed):
+        procesar_disco(Disco(ABBEY, "toc", 17), tmp_path / "b", "/dev/sr0", g.deps(), AHORA)
+    assert f.expulsiones == [] and g.expulsiones == []
+
+
+def test_cdparanoia_nunca_expulsa(tmp_path):
+    fuente = (Path(__file__).parent.parent / "cd_bandeja" / "ripear.py").read_text()
+    assert "eject" not in fuente and '"-e"' not in fuente
 
 
 # --- Revisión final -----------------------------------------------------------

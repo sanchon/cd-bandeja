@@ -191,7 +191,7 @@ def parsear_cdtext(salida: str) -> dict | None:
     return {"artista": artista, "titulo": titulo, "pistas": pistas}
 
 
-def leer_cdtext(dev: str) -> dict | None:
+def leer_cdtext(dev: str, run=subprocess.run) -> dict | None:
     """Ejecuta ``cd-info`` sobre *dev* y extrae el CD-Text.
 
     Parameters
@@ -204,13 +204,36 @@ def leer_cdtext(dev: str) -> dict | None:
     dict | None
         El CD-Text parseado, o ``None`` si no hay.
     """
-    proc = subprocess.run(
-        # Sin --no-tracks: el CD-Text de cada pista va con la información de pistas.
-        ["cd-info", "--no-device-info", "--no-disc-mode", "--no-ioctl",
-         "--no-analyze", f"--cdrom-device={dev}"],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
+    try:
+        proc = run(
+            # Sin --no-tracks: el CD-Text de cada pista va con la información de pistas.
+            ["cd-info", "--no-device-info", "--no-disc-mode", "--no-ioctl",
+             "--no-analyze", f"--cdrom-device={dev}"],
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None     # sin CD-Text: el disco sigue como «CD desconocido»
     # cd-info puede devolver rc≠0 y aun así haber leído CD-Text
     return parsear_cdtext(proc.stdout)
+
+
+# ── Abrir la bandeja ───────────────────────────────────────────────────────
+
+CDROMEJECT = 0x5309
+
+
+def expulsar(dev: str) -> None:
+    """Abre la bandeja (ioctl CDROMEJECT). Un fallo solo se registra."""
+    import fcntl
+    import os
+
+    try:
+        fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            fcntl.ioctl(fd, CDROMEJECT)
+        finally:
+            os.close(fd)
+    except OSError as e:
+        print(f"no pude abrir la bandeja: {e}", flush=True)
