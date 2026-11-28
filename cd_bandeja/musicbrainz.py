@@ -328,6 +328,8 @@ def consultar_discid(disc_id: str, toc: str) -> dict | None:
     """
     _esperar_tasa()
 
+    # python-discid separa la TOC con espacios; la API la quiere con «+».
+    toc = "+".join(toc.split())
     url = (
         f"https://musicbrainz.org/ws/2/discid/{disc_id}"
         f"?toc={toc}"

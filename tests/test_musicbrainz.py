@@ -287,3 +287,23 @@ def test_prefiere_edicion_ya_en_la_bandeja():
     preferida = candidatas[-1]["id"]
     assert album_desde_discid(resp, DOBLE).release_id != preferida
     assert album_desde_discid(resp, DOBLE, preferidas={preferida}).release_id == preferida
+
+
+def test_consultar_toc_con_espacios_va_con_mas(monkeypatch):
+    # python-discid da toc_string separado por espacios; en la URL van «+».
+    # Con espacios urllib lanza InvalidURL y el CD real fallaba (2026-11-28).
+    import io
+    import json as _json
+    import cd_bandeja.musicbrainz as mb
+
+    vistas = []
+
+    def falso(req, timeout=None):
+        vistas.append(req.full_url)
+        return io.BytesIO(_json.dumps({"releases": [{"id": "r"}]}).encode())
+
+    monkeypatch.setattr(mb.urllib.request, "urlopen", falso)
+    monkeypatch.setattr(mb, "_esperar_tasa", lambda: None)
+    mb.consultar_discid("x", "1 12 316549 150 23640")
+    assert "toc=1+12+316549+150+23640&" in vistas[0]
+    assert " " not in vistas[0]
