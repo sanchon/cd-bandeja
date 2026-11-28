@@ -12,6 +12,8 @@ Variables de entorno (main):
   CD_BANDEJA_JELLYFIN_KEY  clave de API «cd_bandeja» (no se imprime nunca)
   JELLYFIN_RAIZ            la misma raíz vista por Jellyfin (/media/descargas/cd-bandeja)
   CD_BANDEJA_LATIDO        fichero de latido para Monit (/latido-dir/latido)
+  CD_BANDEJA_DESFASE       desfase de lectura de la unidad en muestras (+6 en el
+                           SE-208DB, DriveOffsets.bin de AccurateRip)
 """
 
 from __future__ import annotations
@@ -41,10 +43,12 @@ class Deps:
     consultar: Callable[[str, str], dict | None]
     portada: Callable[[str], bytes | None]
     cdtext: Callable[[str], dict | None]
-    ripear: Callable[[str, int, Path], str]
+    ripear: Callable[[str, int, Path, list[set[int]] | None, int], str]  # …, huellas, total
     codificar: Callable[[Path, Path, Album, Pista, bytes | None], None]
     avisar: Callable[[str], bool]          # ruta relativa a la raíz
     disco_presente: Callable[[str], bool]
+    # Huellas de AccurateRip por pista (None si no conoce el disco)
+    huellas: Callable[[Disco], list[set[int]] | None] = lambda disco: None
 
 
 class ErrorRed(Exception):
@@ -207,10 +211,14 @@ def procesar_disco(disco: Disco, raiz: Path, dev: str, deps: Deps, ahora: dateti
     trabajo.mkdir(exist_ok=True)
     pendientes = [p for p in album.pistas
                   if p.numero not in info["hechas"] or p.numero in info["con_errores"]]
+    huellas = deps.huellas(disco) if pendientes else None
+    if pendientes:
+        log(f"AccurateRip conoce el disco ({len(huellas)} pistas): lectura rápida y verificada"
+            if huellas else "AccurateRip no conoce el disco: lectura con paranoia")
     for pista in pendientes:
         n = pista.numero
         wav = trabajo / f"pista-{n:02d}.wav"
-        r = deps.ripear(dev, n, wav)
+        r = deps.ripear(dev, n, wav, huellas, disco.pistas)
         if r == "fallo":
             wav.unlink(missing_ok=True)
             if not deps.disco_presente(dev):
@@ -235,7 +243,8 @@ def procesar_disco(disco: Disco, raiz: Path, dev: str, deps: Deps, ahora: dateti
         else:
             if n in info["con_errores"]:
                 info["con_errores"].remove(n)
-            log(f"pista {n}/{len(album.pistas)} lista")
+            extra = ", verificada con AccurateRip" if r == "verificada" else ""
+            log(f"pista {n}/{len(album.pistas)} lista{extra}")
         est.guardar(dir_album, e)
         if not deps.avisar(str(destino.relative_to(raiz))):
             log("aviso a Jellyfin fallido (lo verá en su próximo escaneo)")
@@ -245,7 +254,7 @@ def procesar_disco(disco: Disco, raiz: Path, dev: str, deps: Deps, ahora: dateti
 # ── Bucle ────────────────────────────────────────────────────────────────────
 
 def main() -> None:  # pragma: no cover - se prueba con el contenedor (tarea 9)
-    from cd_bandeja import codificar, jellyfin, musicbrainz, ripear, unidad
+    from cd_bandeja import accuraterip, codificar, jellyfin, musicbrainz, ripear, unidad
 
     patron = os.environ.get("CD_BANDEJA_DISPOSITIVO", unidad.CD_BANDEJA_DISPOSITIVO)
     raiz = Path(os.environ.get("CD_BANDEJA_RAIZ", "/salida"))
@@ -253,6 +262,7 @@ def main() -> None:  # pragma: no cover - se prueba con el contenedor (tarea 9)
     url = os.environ.get("JELLYFIN_URL", "")
     clave = os.environ.get("CD_BANDEJA_JELLYFIN_KEY", "")
     jf_raiz = os.environ.get("JELLYFIN_RAIZ", "/media/descargas/cd-bandeja").rstrip("/")
+    desfase = int(os.environ.get("CD_BANDEJA_DESFASE", "0"))
 
     def presente(dev: str) -> bool:
         try:
@@ -263,10 +273,13 @@ def main() -> None:  # pragma: no cover - se prueba con el contenedor (tarea 9)
 
     deps = Deps(
         consultar=musicbrainz.consultar_discid, portada=musicbrainz.portada,
-        cdtext=unidad.leer_cdtext, ripear=ripear.ripear_pista,
+        cdtext=unidad.leer_cdtext,
+        ripear=lambda dev, n, wav, h, total: ripear.ripear_pista(dev, n, wav, h, desfase=desfase,
+                                                                 total=total),
         codificar=codificar.codificar,
         avisar=lambda rel: bool(url and clave) and jellyfin.avisar(url, clave, f"{jf_raiz}/{rel}"),
         disco_presente=presente,
+        huellas=lambda disco: accuraterip.consultar(disco.toc, disco.pistas),
     )
     # Latido en un hilo aparte: ripear un disco rayado puede bloquear el bucle
     # durante mucho rato (hasta 2 × 15 min por pista) y Monit daría una falsa

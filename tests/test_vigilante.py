@@ -32,21 +32,30 @@ class Falsas:
         self.presente = presente
         self.red_caida = red_caida
         self.ripeadas, self.avisos, self.comandos = [], [], []
+        self.huellas, self.huellas_pedidas, self.huellas_recibidas = None, 0, []
+        self.totales = []
 
     def deps(self):
         return Deps(
             consultar=self.consultar, portada=lambda rid: b"\xff\xd8portada",
             cdtext=lambda dev: None, ripear=self.ripear, codificar=self.codificar,
             avisar=self.avisar, disco_presente=lambda dev: self.presente,
+            huellas=self.pedir_huellas,
         )
+
+    def pedir_huellas(self, disco):
+        self.huellas_pedidas += 1
+        return self.huellas
 
     def consultar(self, disc_id, toc):
         if self.red_caida:
             raise OSError("sin red")
         return self.resp
 
-    def ripear(self, dev, n, wav):
+    def ripear(self, dev, n, wav, huellas=None, total=None):
         self.comandos.append(("ripear", dev, n))
+        self.huellas_recibidas.append(huellas)
+        self.totales.append(total)
         r = self.ripeo.get(n, "ok")
         if r != "fallo":
             Path(wav).write_bytes(b"RIFF")
@@ -240,3 +249,31 @@ def test_doble_disco_prefiere_la_edicion_del_disco_1(tmp_path):
     resp2["releases"].insert(0, otra)
     procesar_disco(Disco(WALL_2, "toc", 13), tmp_path, "/dev/sr0", Falsas(resp=resp2).deps(), AHORA)
     assert buscar_por_discid(tmp_path, WALL_2) == buscar_por_discid(tmp_path, WALL_1)
+
+
+# --- AccurateRip -------------------------------------------------------------
+
+def test_verificada_cuenta_como_buena(tmp_path, capsys):
+    f = Falsas(resp=_fixture("discid_un_disco.json"), ripeo={1: "verificada"})
+    f.huellas = [{1}] * 17
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    e = cargar(next(tmp_path.rglob(".cd-bandeja.json")).parent)
+    info = next(iter(e.discos.values()))
+    assert 1 in info["hechas"] and info["con_errores"] == []
+    assert "pista 1/17 lista, verificada con AccurateRip" in capsys.readouterr().out
+
+
+def test_huellas_se_piden_una_vez_y_llegan_al_ripeo(tmp_path):
+    f = Falsas(resp=_fixture("discid_un_disco.json"))
+    f.huellas = [{1}] * 17
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    assert f.huellas_pedidas == 1
+    assert f.huellas_recibidas == [f.huellas] * 17
+    assert f.totales == [17] * 17          # para no leer fuera del disco en la última
+
+
+def test_sin_huellas_lo_dice_el_log(tmp_path, capsys):
+    f = Falsas(resp=_fixture("discid_un_disco.json"))
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    assert "AccurateRip no conoce el disco" in capsys.readouterr().out
+    assert f.huellas_recibidas == [None] * 17

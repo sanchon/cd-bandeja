@@ -168,3 +168,146 @@ def test_ripear_nunca_expulsa_en_args():
             arg_str = str(arg)
             assert arg_str != "-e"
             assert "eject" not in arg_str.lower()
+
+
+# ── AccurateRip: lectura rápida verificada ──────────────────────────────────
+
+HUELLAS = [{0xA1}, {0xB2}, {0xC3}]
+
+
+def _run_ok(llamadas):
+    def run(args, **kwargs):
+        llamadas.append(args)
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+    return run
+
+
+def _huella(respuestas):
+    """crc_wav falso: devuelve la siguiente (v1, v2) de la lista."""
+    vistas = []
+
+    def huella(wav, n, total):
+        vistas.append((n, total))
+        return respuestas[len(vistas) - 1]
+    huella.vistas = vistas
+    return huella
+
+
+def test_con_huellas_lee_sin_paranoia_y_verifica():
+    llamadas = []
+    h = _huella([(0x999, 0xB2)])                 # coincide la v2
+    r = ripear_pista("/dev/fake", 2, Path("/tmp/t.wav"), HUELLAS,
+                     run=_run_ok(llamadas), desfase=6, huella=h)
+    assert r == "verificada"
+    assert llamadas == [["cdparanoia", "-Z", "-O", "6", "-d", "/dev/fake", "2", "/tmp/t.wav"]]
+    assert h.vistas == [(2, 3)]
+
+
+def test_huella_distinta_repite_con_paranoia():
+    llamadas = []
+    h = _huella([(1, 2), (3, 4)])                # ni la rápida ni la paranoica coinciden
+    r = ripear_pista("/dev/fake", 1, Path("/tmp/t.wav"), HUELLAS,
+                     run=_run_ok(llamadas), desfase=6, huella=h)
+    assert r == "ok"
+    assert "-Z" in llamadas[0] and "-X" in llamadas[1]
+    assert all(a[1:4] != ["-Z"] for a in llamadas[1:])
+
+
+def test_paranoia_que_coincide_es_verificada():
+    llamadas = []
+    h = _huella([(1, 2), (0xA1, 0)])
+    r = ripear_pista("/dev/fake", 1, Path("/tmp/t.wav"), HUELLAS,
+                     run=_run_ok(llamadas), desfase=6, huella=h)
+    assert r == "verificada"
+    assert len(llamadas) == 2
+
+
+def test_lectura_rapida_fallida_pasa_a_paranoia():
+    llamadas = []
+
+    def run(args, **kwargs):
+        llamadas.append(args)
+        rc = 1 if "-Z" in args else 0
+        return subprocess.CompletedProcess(args=args, returncode=rc, stdout="", stderr="")
+    h = _huella([(0xB2, 0)])
+    r = ripear_pista("/dev/fake", 2, Path("/tmp/t.wav"), HUELLAS, run=run, desfase=6, huella=h)
+    assert r == "verificada" and len(llamadas) == 2 and "-X" in llamadas[1]
+
+
+def test_sin_huellas_no_hay_lectura_rapida():
+    llamadas = []
+    r = ripear_pista("/dev/fake", 1, Path("/tmp/t.wav"), None,
+                     run=_run_ok(llamadas), desfase=6, huella=_huella([]))
+    assert r == "ok"
+    assert llamadas == [["cdparanoia", "-X", "-O", "6", "-d", "/dev/fake", "1", "/tmp/t.wav"]]
+
+
+def test_el_desfase_va_en_todas_las_lecturas():
+    llamadas = []
+
+    def run(args, **kwargs):
+        llamadas.append(args)
+        return subprocess.CompletedProcess(args=args, returncode=1, stdout="", stderr="")
+    ripear_pista("/dev/fake", 1, Path("/tmp/t.wav"), HUELLAS, run=run, desfase=6,
+                 huella=_huella([]))
+    assert len(llamadas) == 3
+    assert all(a[a.index("-O") + 1] == "6" for a in llamadas)
+
+
+# ── Última pista: no leer más allá del final del disco ──────────────────────
+
+import array as _array
+import struct as _struct
+import wave as _wave
+
+
+def _escribir_wav(ruta, muestras):
+    with _wave.open(str(ruta), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(44100)
+        w.writeframes(_array.array("I", muestras).tobytes())
+
+
+def _leer_wav(ruta):
+    with _wave.open(str(ruta), "rb") as w:
+        a = _array.array("I")
+        a.frombytes(w.readframes(w.getnframes()))
+    return list(a)
+
+
+def test_ultima_pista_se_lee_sin_desfase_y_se_desplaza(tmp_path):
+    # Con desfase +6 la última pista pediría muestras del lead-out: el SE-208
+    # se quedó 4 min golpeando (2026-11-28). Se lee sin -O y se desplaza en el
+    # fichero, con silencio al final (lo que hace EAC sin «overread»).
+    wav = tmp_path / "p.wav"
+    llamadas = []
+
+    def run(args, **kwargs):
+        llamadas.append(args)
+        _escribir_wav(wav, range(1, 11))
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+
+    r = ripear_pista("/dev/fake", 3, wav, None, run=run, desfase=2, total=3)
+    assert r == "ok"
+    assert all("-O" not in a for a in llamadas)
+    assert _leer_wav(wav) == [3, 4, 5, 6, 7, 8, 9, 10, 0, 0]
+
+
+def test_primera_pista_con_desfase_negativo_tampoco_lee_fuera(tmp_path):
+    wav = tmp_path / "p.wav"
+
+    def run(args, **kwargs):
+        assert "-O" not in args
+        _escribir_wav(wav, range(1, 6))
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+
+    ripear_pista("/dev/fake", 1, wav, None, run=run, desfase=-2, total=3)
+    assert _leer_wav(wav) == [0, 0, 1, 2, 3]
+
+
+def test_pista_intermedia_sigue_con_desfase(tmp_path):
+    llamadas = []
+    ripear_pista("/dev/fake", 2, tmp_path / "p.wav", None, run=_run_ok(llamadas),
+                 desfase=6, total=3)
+    assert llamadas[0][llamadas[0].index("-O") + 1] == "6"
