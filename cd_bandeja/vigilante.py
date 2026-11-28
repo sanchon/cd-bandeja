@@ -338,12 +338,18 @@ def main() -> None:  # pragma: no cover - se prueba con el contenedor (tarea 9)
         return shazam.album_por_shazam(oidos, durs, musicbrainz.buscar_ediciones,
                                        musicbrainz.edicion)
 
+    cola_candado = threading.Lock()
+
     def encolar(rel: str) -> None:
         # En un hilo: esperar a que Jellyfin indexe la pista no frena el ripeo.
+        # Con candado: cada hilo completa la cola con todo el álbum, y dos a la
+        # vez verían la misma cola y añadirían dos veces las mismas pistas.
         def tarea() -> None:
-            n = jellyfin.encolar(url, clave, f"{jf_raiz}/{rel}")
+            with cola_candado:
+                n = jellyfin.encolar(url, clave, f"{jf_raiz}/{rel}")
             if n:
-                log(f"añadida a la cola de {n} reproducción(es) en curso: {Path(rel).name}")
+                log(f"cola completada con el álbum en {n} reproducción(es) en curso "
+                    f"(nueva: {Path(rel).name})")
         if url and clave:
             threading.Thread(target=tarea, daemon=True).start()
 

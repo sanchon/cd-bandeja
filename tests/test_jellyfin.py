@@ -60,8 +60,8 @@ RUTA = "/media/descargas/cd-bandeja/Sade/The Best of Sade/03 Smooth Operator.m4a
 class Jellyfin:
     """Jellyfin falso: la pista nueva aparece tras *tarda* consultas."""
 
-    def __init__(self, sesiones, tarda=0):
-        self.sesiones, self.tarda, self.post = sesiones, tarda, []
+    def __init__(self, sesiones, tarda=0, extra=()):
+        self.sesiones, self.tarda, self.post, self.extra = sesiones, tarda, [], list(extra)
 
     def __call__(self, req, timeout=None):
         url = req.full_url
@@ -71,8 +71,12 @@ class Jellyfin:
         if "/Items?" in url:
             self.tarda -= 1
             items = [] if self.tarda >= 0 else [
-                {"Id": "p3", "AlbumId": "alb", "Path": RUTA},
-                {"Id": "p2", "AlbumId": "alb", "Path": RUTA.replace("03 Smooth", "02 Hang")}]
+                {"Id": "p3", "AlbumId": "alb", "Path": RUTA, "ParentIndexNumber": 1,
+                 "IndexNumber": 3},
+                {"Id": "p2", "AlbumId": "alb", "Path": RUTA.replace("03 Smooth", "02 Hang"),
+                 "ParentIndexNumber": 1, "IndexNumber": 2},
+                {"Id": "x9", "AlbumId": "otro", "Path": "/media/descargas/cd-bandeja/X/Y/01 Z.m4a",
+                 "ParentIndexNumber": 1, "IndexNumber": 1}] + self.extra
             return io.BytesIO(json.dumps({"Items": items}).encode())
         if "/Sessions" in url:
             return io.BytesIO(json.dumps(self.sesiones).encode())
@@ -113,3 +117,21 @@ def test_encolar_si_la_pista_no_aparece_se_rinde():
 def test_encolar_sin_red_es_cero():
     assert jellyfin.encolar("http://jf:8101", "C", RUTA, abrir=Red(caida=True),
                             esperar=lambda s: None) == 0
+
+
+def test_encolar_anade_todas_las_del_album_que_faltan_en_orden():
+    # Si la cola solo tiene la pista que suena (p. ej. se le dio al play a una
+    # sola, o un aviso anterior no llegó), se añaden todas las del álbum ya
+    # ripeadas que falten, por disco y pista, en una sola orden (2026-11-28).
+    p1 = {"Id": "p1", "AlbumId": "alb", "Path": RUTA.replace("03 Smooth", "01 Your"),
+          "ParentIndexNumber": 1, "IndexNumber": 1}
+    d2 = {"Id": "d2", "AlbumId": "alb", "Path": RUTA.replace("03 Smooth", "2-01 Otro"),
+          "ParentIndexNumber": 2, "IndexNumber": 1}
+    jf = Jellyfin([_sesion("s1", "alb", ["p1"]),
+                   _sesion("s2", "alb", ["p1", "p2"]),
+                   _sesion("s3", "alb", ["p1", "p2", "p3", "d2"])],        # nada que añadir
+                  extra=[d2, p1])
+    n = jellyfin.encolar("http://jf:8101", "C", RUTA, abrir=jf, esperar=lambda s: None)
+    assert n == 2
+    assert jf.post == ["http://jf:8101/Sessions/s1/Playing?playCommand=PlayLast&itemIds=p2,p3,d2",
+                       "http://jf:8101/Sessions/s2/Playing?playCommand=PlayLast&itemIds=p3,d2"]
