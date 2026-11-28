@@ -237,3 +237,33 @@ def expulsar(dev: str) -> None:
             os.close(fd)
     except OSError as e:
         print(f"no pude abrir la bandeja: {e}", flush=True)
+
+
+# ── Para Shazam: duraciones y fragmentos ───────────────────────────────────
+
+
+def duraciones(toc: str, pistas_audio: int) -> list[float]:
+    """Segundos de cada pista de audio según la TOC de python-discid."""
+    v = [int(x) for x in toc.replace("+", " ").split()]
+    leadout, inicios = v[2], v[3:]
+    fin = inicios[pistas_audio] - 11400 if pistas_audio < len(inicios) else leadout
+    limites = inicios[:pistas_audio] + [fin]
+    return [(b - a) / 75 for a, b in zip(limites, limites[1:])]
+
+
+def leer_fragmento(dev: str, n: int, wav, duracion: float, desde: int = 30,
+                   segundos: int = 12, run=subprocess.run) -> bool:
+    """Lee *segundos* de la pista *n* desde el segundo *desde* (o desde el
+    principio si es corta), deprisa y sin paranoia: es solo para Shazam."""
+    if duracion < desde + segundos + 1:
+        desde = 0
+
+    def marca(s: int) -> str:
+        return f"{n}[{s // 60}:{s % 60:02d}.00]"
+
+    try:
+        proc = run(["cdparanoia", "-Z", "-d", dev, f"{marca(desde)}-{marca(desde + segundos)}",
+                    str(wav)], capture_output=True, text=True, timeout=120)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    return proc.returncode == 0

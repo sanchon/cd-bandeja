@@ -36,6 +36,7 @@ class Falsas:
         self.totales = []
         self.letras, self.letras_pedidas = {}, []
         self.expulsiones = []
+        self.oidos, self.album_oido, self.pistas_oidas = 0, None, {}
 
     def deps(self):
         return Deps(
@@ -43,8 +44,15 @@ class Falsas:
             cdtext=lambda dev: None, ripear=self.ripear, codificar=self.codificar,
             avisar=self.avisar, disco_presente=lambda dev: self.presente,
             huellas=self.pedir_huellas, letra=self.pedir_letra,
-            expulsar=self.expulsar,
+            expulsar=self.expulsar, por_oido=self.por_oido, oir_pista=self.oir_pista,
         )
+
+    def por_oido(self, disco, dev):
+        self.oidos += 1
+        return self.album_oido
+
+    def oir_pista(self, wav, n):
+        return self.pistas_oidas.get(n)
 
     def expulsar(self, dev):
         self.comandos.append(("expulsar", dev))
@@ -340,3 +348,47 @@ def test_letra_antes_del_aviso_a_jellyfin(tmp_path):
     f.avisar = avisar
     procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
     assert vistas and all(vistas)
+
+
+# --- Shazam: CD que MusicBrainz no conoce ---------------------------------------
+
+def _abbey():
+    from cd_bandeja.musicbrainz import album_desde_discid
+    return album_desde_discid(_fixture("discid_un_disco.json"), ABBEY)
+
+
+def test_desconocido_identificado_por_shazam(tmp_path, capsys):
+    f = Falsas(resp=None)
+    f.album_oido = _abbey()
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    e = cargar(next(tmp_path.rglob(".cd-bandeja.json")).parent)
+    assert e.identificado and e.album["titulo"] == "Abbey Road" and f.oidos == 1
+    assert "identificado por Shazam: The Beatles — Abbey Road" in capsys.readouterr().out
+
+
+def test_shazam_no_se_usa_si_musicbrainz_lo_conoce(tmp_path):
+    f = Falsas(resp=_fixture("discid_un_disco.json"))
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    assert f.oidos == 0
+
+
+def test_desconocido_con_canciones_reconocidas_una_a_una(tmp_path):
+    f = Falsas(resp=None)
+    f.pistas_oidas = {1: {"titulo": "Hey Jude", "artista": "The Beatles", "album": "1"}}
+    procesar_disco(Disco(ABBEY, "toc", 3), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    d = next(tmp_path.rglob(".cd-bandeja.json")).parent
+    assert sorted(p.name for p in d.glob("*.m4a")) == ["01 Hey Jude.m4a", "02 Pista 02.m4a",
+                                                       "03 Pista 03.m4a"]
+    p1 = cargar(d).discos[ABBEY]["pistas"][0]
+    assert (p1["titulo"], p1["artista"]) == ("Hey Jude", "The Beatles")
+    assert not cargar(d).identificado          # el álbum sigue sin saberse
+
+
+def test_reinsertar_desconocido_que_shazam_ya_reconoce(tmp_path):
+    f = Falsas(resp=None)
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    g = Falsas(resp=None)
+    g.album_oido = _abbey()
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", g.deps(), AHORA)
+    assert g.oidos == 1                         # una sola escucha, no dos
+    assert [p.parent.name for p in tmp_path.rglob(".cd-bandeja.json")] == ["Abbey Road"]

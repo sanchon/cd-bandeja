@@ -54,6 +54,9 @@ class Deps:
     letra: Callable[[Album, Pista, float | None], tuple[str, str] | None] = \
         lambda album, pista, segundos: None
     expulsar: Callable[[str], None] = lambda dev: None   # abre la bandeja
+    # Shazam (CD que MusicBrainz no conoce): álbum por fragmentos y pista a pista
+    por_oido: Callable[[Disco, str], Album | None] = lambda disco, dev: None
+    oir_pista: Callable[[Path, int], dict | None] = lambda wav, n: None
 
 
 class ErrorRed(Exception):
@@ -95,11 +98,21 @@ def log(msg: str) -> None:
 
 # ── Identificación ───────────────────────────────────────────────────────────
 
+def _por_oido(disco: Disco, dev: str, deps: Deps) -> Album | None:
+    album = deps.por_oido(disco, dev)
+    if album is not None:
+        log(f"identificado por Shazam: {album.artista} — {album.titulo}")
+    return album
+
+
 def _identificar(disco: Disco, dev: str, deps: Deps, ahora: datetime,
                  desconocido_si_falla_red: bool,
-                 preferidas: set[str]) -> tuple[Album, bool]:
+                 preferidas: set[str], conocido: Album | None = None) -> tuple[Album, bool]:
     """Devuelve (álbum, identificado). Un fallo de red se propaga salvo que se
-    pida seguir como desconocido (tras varios intentos fallidos)."""
+    pida seguir como desconocido (tras varios intentos fallidos). Si
+    MusicBrainz no conoce el disc ID, se prueba con Shazam."""
+    if conocido is not None:
+        return conocido, True
     try:
         resp = deps.consultar(disco.disc_id, disco.toc)
     except OSError as exc:
@@ -107,6 +120,9 @@ def _identificar(disco: Disco, dev: str, deps: Deps, ahora: datetime,
             raise ErrorRed(str(exc)) from exc
         resp = None
     album = album_desde_discid(resp, disco.disc_id, preferidas) if resp else None
+    if album is not None:
+        return album, True
+    album = _por_oido(disco, dev, deps)
     if album is not None:
         return album, True
     return album_desconocido(disco.pistas, ahora, deps.cdtext(dev)), False
@@ -164,13 +180,18 @@ def procesar_disco(disco: Disco, raiz: Path, dev: str, deps: Deps, ahora: dateti
     e = est.cargar(dir_album) if dir_album else None
 
     # Un desconocido que MusicBrainz ya conoce: se rehace con sus datos.
+    conocido = None
     if e is not None and not e.identificado:
         try:
             resp = deps.consultar(disco.disc_id, disco.toc)
         except OSError:
             resp = None
-        if resp and album_desde_discid(resp, disco.disc_id, _releases_en_bandeja(raiz)):
-            log(f"{disco.disc_id}: ya está en MusicBrainz; rehago el CD desconocido")
+        conocido = album_desde_discid(resp, disco.disc_id, _releases_en_bandeja(raiz)) \
+            if resp else None
+        if conocido is None:
+            conocido = _por_oido(disco, dev, deps)
+        if conocido is not None:
+            log(f"{disco.disc_id}: ya sé qué disco es; rehago el CD desconocido")
             shutil.rmtree(dir_album)
             if not any(dir_album.parent.iterdir()):
                 dir_album.parent.rmdir()
@@ -178,7 +199,7 @@ def procesar_disco(disco: Disco, raiz: Path, dev: str, deps: Deps, ahora: dateti
 
     if e is None:
         album, identificado = _identificar(disco, dev, deps, ahora, desconocido_si_falla_red,
-                                           _releases_en_bandeja(raiz))
+                                           _releases_en_bandeja(raiz), conocido)
         dir_album = (_buscar_por_release(raiz, album.release_id) if album.release_id else None) \
             or _carpeta_nueva(raiz, album)
         dir_album.mkdir(parents=True, exist_ok=True)
@@ -234,6 +255,14 @@ def procesar_disco(disco: Disco, raiz: Path, dev: str, deps: Deps, ahora: dateti
                 info["con_errores"].append(n)
             est.guardar(dir_album, e)
             continue
+        if not e.identificado:
+            oido = deps.oir_pista(wav, n)
+            if oido:
+                pista.titulo, pista.artista = oido["titulo"], oido.get("artista") or pista.artista
+                for p in info["pistas"]:
+                    if p["numero"] == n:
+                        p["titulo"], p["artista"] = pista.titulo, pista.artista
+                log(f"pista {n} reconocida por Shazam: {pista.artista} — {pista.titulo}")
         prefijo = f"{album.medio}-{n:02d}" if e.medios_total > 1 else f"{n:02d}"
         destino = dir_album / f"{prefijo} {nombre_seguro(pista.titulo)}.m4a"
         segundos = letras.duracion(wav)
@@ -269,7 +298,7 @@ def procesar_disco(disco: Disco, raiz: Path, dev: str, deps: Deps, ahora: dateti
 # ── Bucle ────────────────────────────────────────────────────────────────────
 
 def main() -> None:  # pragma: no cover - se prueba con el contenedor (tarea 9)
-    from cd_bandeja import accuraterip, codificar, jellyfin, musicbrainz, ripear, unidad
+    from cd_bandeja import accuraterip, codificar, jellyfin, musicbrainz, ripear, shazam, unidad
 
     patron = os.environ.get("CD_BANDEJA_DISPOSITIVO", unidad.CD_BANDEJA_DISPOSITIVO)
     raiz = Path(os.environ.get("CD_BANDEJA_RAIZ", "/salida"))
@@ -286,6 +315,21 @@ def main() -> None:  # pragma: no cover - se prueba con el contenedor (tarea 9)
             return False
         return d is not None and d.pistas > 0
 
+    def por_oido(disco: Disco, dev: str) -> Album | None:
+        durs = unidad.duraciones(disco.toc, disco.pistas)
+        trabajo = raiz / ".trabajo"
+        trabajo.mkdir(exist_ok=True)
+        oidos = []
+        for n in range(1, min(shazam.PISTAS_A_ESCUCHAR, disco.pistas) + 1):
+            wav = trabajo / f"oido-{n:02d}.wav"
+            oidos.append(shazam.reconocer(wav)
+                         if unidad.leer_fragmento(dev, n, wav, durs[n - 1]) else None)
+            wav.unlink(missing_ok=True)
+        log("Shazam: " + "; ".join(f"{o['artista']} — {o['titulo']} ({o['album']})" if o else "?"
+                                   for o in oidos))
+        return shazam.album_por_shazam(oidos, durs, musicbrainz.buscar_ediciones,
+                                       musicbrainz.edicion)
+
     deps = Deps(
         consultar=musicbrainz.consultar_discid, portada=musicbrainz.portada,
         cdtext=unidad.leer_cdtext,
@@ -296,6 +340,8 @@ def main() -> None:  # pragma: no cover - se prueba con el contenedor (tarea 9)
         disco_presente=presente,
         huellas=lambda disco: accuraterip.consultar(disco.toc, disco.pistas),
         expulsar=unidad.expulsar,
+        por_oido=por_oido,
+        oir_pista=lambda wav, n: shazam.reconocer_pista(wav),
         letra=lambda album, pista, s: letras.buscar(pista.artista or album.artista, pista.titulo,
                                                     album.titulo, s),
     )

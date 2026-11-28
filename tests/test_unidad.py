@@ -195,3 +195,25 @@ def test_cdtext_que_no_llega_es_sin_cdtext():
 
     assert leer_cdtext("/dev/sr0", run=lento) is None
     assert leer_cdtext("/dev/sr0", run=roto) is None
+
+
+def test_duraciones_desde_la_toc():
+    from cd_bandeja.unidad import duraciones
+    assert duraciones("1 3 1000 150 400 700", 3) == [250 / 75, 300 / 75, 300 / 75]
+    # CD Extra: la última de audio acaba 11400 sectores antes de la de datos
+    assert duraciones("1 3 90000 150 10000 50000", 2) == [9850 / 75, (50000 - 11400 - 10000) / 75]
+
+
+def test_leer_fragmento_sin_paranoia_del_centro():
+    import subprocess
+    from cd_bandeja.unidad import leer_fragmento
+    vistos = []
+
+    def run(args, **k):
+        vistos.append(args)
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    assert leer_fragmento("/dev/sr0", 2, "/t/f.wav", duracion=240, run=run)
+    assert vistos[-1] == ["cdparanoia", "-Z", "-d", "/dev/sr0", "2[0:30.00]-2[0:42.00]", "/t/f.wav"]
+    leer_fragmento("/dev/sr0", 3, "/t/f.wav", duracion=20, run=run)       # pista corta
+    assert vistos[-1][4] == "3[0:00.00]-3[0:12.00]"

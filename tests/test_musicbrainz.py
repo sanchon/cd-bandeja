@@ -307,3 +307,73 @@ def test_consultar_toc_con_espacios_va_con_mas(monkeypatch):
     mb.consultar_discid("x", "1 12 316549 150 23640")
     assert "toc=1+12+316549+150+23640&" in vistas[0]
     assert " " not in vistas[0]
+
+
+# --- Edición por duraciones (CD identificado por Shazam) ---------------------
+
+LOVE_DELUXE = _cargar_fixture("release_love_deluxe.json")
+DUR_LD = [t["length"] / 1000 for t in LOVE_DELUXE["media"][0]["tracks"]]
+
+
+def test_album_desde_release_si_las_duraciones_cuadran():
+    from cd_bandeja.musicbrainz import album_desde_release
+    a = album_desde_release(LOVE_DELUXE, [d + 1.5 for d in DUR_LD])     # ±3 s de margen
+    assert (a.titulo, a.medio, a.medios_total, len(a.pistas)) == ("Love Deluxe", 1, 1, 9)
+    assert a.release_group_id == LOVE_DELUXE["release-group"]["id"]
+
+
+def test_album_desde_release_que_no_cuadra_es_none():
+    from cd_bandeja.musicbrainz import album_desde_release
+    otra = list(DUR_LD)
+    otra[4] += 10
+    assert album_desde_release(LOVE_DELUXE, otra) is None
+    assert album_desde_release(LOVE_DELUXE, DUR_LD[:8]) is None
+
+
+def test_buscar_ediciones_solo_cd_oficiales(monkeypatch):
+    import io
+    import json as _json
+    import cd_bandeja.musicbrainz as mb
+
+    datos = _cargar_fixture("busqueda_love_deluxe.json")
+    vistas = []
+
+    def falso(req, timeout=None):
+        vistas.append(req.full_url)
+        return io.BytesIO(_json.dumps(datos).encode())
+
+    monkeypatch.setattr(mb.urllib.request, "urlopen", falso)
+    monkeypatch.setattr(mb, "_esperar_tasa", lambda: None)
+    ids = mb.buscar_ediciones("Sade", "Love Deluxe")
+    esperado = [r["id"] for r in datos["releases"]
+                if r.get("status") == "Official"
+                and any("CD" in (m.get("format") or "") for m in r.get("media", []))]
+    assert ids == esperado and ids[0] == LOVE_DELUXE["id"]
+    assert " " not in vistas[0] and "release%3A%22Love+Deluxe%22" in vistas[0]
+
+
+def test_503_se_reintenta(monkeypatch):
+    # MusicBrainz da 503 a menudo cuando va cargado (2026-11-28, varias veces).
+    import io
+    import json as _json
+    import urllib.error
+    import cd_bandeja.musicbrainz as mb
+
+    respuestas = [urllib.error.HTTPError("u", 503, "busy", {}, None),
+                  urllib.error.HTTPError("u", 503, "busy", {}, None),
+                  io.BytesIO(_json.dumps({"id": "r"}).encode())]
+
+    def falso(req, timeout=None):
+        r = respuestas.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    monkeypatch.setattr(mb.urllib.request, "urlopen", falso)
+    monkeypatch.setattr(mb, "_esperar_tasa", lambda: None)
+    monkeypatch.setattr(mb.time, "sleep", lambda s: None)
+    assert mb.edicion("r") == {"id": "r"}
+
+    respuestas[:] = [urllib.error.HTTPError("u", 503, "busy", {}, None)] * 4
+    with pytest.raises(urllib.error.HTTPError):
+        mb.edicion("r")

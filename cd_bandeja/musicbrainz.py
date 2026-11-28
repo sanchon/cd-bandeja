@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime
@@ -171,8 +172,12 @@ def album_desde_discid(resp: dict, disc_id: str,
     if not candidatas:
         return None
     elegida = min(candidatas, key=lambda c: c[:4])[4]
+    return _album_de(elegida, _medio_del_disco(elegida))
+
+
+def _album_de(elegida: dict, medio_encontrado: dict) -> Album:
+    """Album de la edición *elegida* para el medio (CD) *medio_encontrado*."""
     media = elegida.get("media", [])
-    medio_encontrado = _medio_del_disco(elegida)
     # Número de disco = orden entre los CD (un DVD delante no cuenta).
     cds = [m for m in media if _es_cd(m)]
     posicion_medio: int = next((i for i, m in enumerate(cds, 1) if m is medio_encontrado), 1)
@@ -218,6 +223,28 @@ def album_desde_discid(resp: dict, disc_id: str,
         medios_total=len([m for m in media if _es_cd(m)]) or 1,
         pistas=pistas,
     )
+
+
+def medio_por_duraciones(release: dict, duraciones: list[float],
+                         tolerancia: float = 3.0) -> dict | None:
+    """El CD de *release* con tantas pistas como *duraciones* (segundos, de la
+    TOC) y cada una a ±*tolerancia* s; None si ninguno cuadra."""
+    for medio in release.get("media", []):
+        pistas = medio.get("tracks") or []
+        if not _es_cd(medio) or len(pistas) != len(duraciones):
+            continue
+        largos = [(t.get("length") or (t.get("recording") or {}).get("length")) for t in pistas]
+        if all(l is not None and abs(l / 1000 - d) <= tolerancia
+               for l, d in zip(largos, duraciones)):
+            return medio
+    return None
+
+
+def album_desde_release(release: dict, duraciones: list[float]) -> Album | None:
+    """Album de una edición buscada por nombre (Shazam), solo si su lista de
+    pistas cuadra con la del disco: así no se etiqueta con otra edición."""
+    medio = medio_por_duraciones(release, duraciones)
+    return _album_de(release, medio) if medio is not None else None
 
 
 def album_desconocido(
@@ -326,8 +353,6 @@ def consultar_discid(disc_id: str, toc: str) -> dict | None:
         La respuesta JSON parseada, o ``None`` si el disc ID no se encuentra
         (HTTP 404 o lista de ediciones vacía).
     """
-    _esperar_tasa()
-
     # python-discid separa la TOC con espacios; la API la quiere con «+».
     toc = "+".join(toc.split())
     url = (
@@ -337,10 +362,8 @@ def consultar_discid(disc_id: str, toc: str) -> dict | None:
         f"&fmt=json"
     )
 
-    req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
-
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with _abrir(url) as resp:
             datos = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         if e.code == 404:
@@ -354,6 +377,44 @@ def consultar_discid(disc_id: str, toc: str) -> dict | None:
         return None
 
     return datos
+
+
+def _abrir(url: str, intentos: int = 4):
+    """urlopen con el User-Agent y la tasa de MusicBrainz, reintentando los 503
+    (MusicBrainz los da a menudo cuando va cargado)."""
+    for i in range(intentos):
+        _esperar_tasa()
+        try:
+            return urllib.request.urlopen(
+                urllib.request.Request(url, headers={"User-Agent": _USER_AGENT}), timeout=30)
+        except urllib.error.HTTPError as e:
+            if e.code != 503 or i == intentos - 1:
+                raise
+            time.sleep(3 * (i + 1))
+
+
+def _get_json(url: str) -> dict:
+    with _abrir(url) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def buscar_ediciones(artista: str, titulo: str, limite: int = 10) -> list[str]:
+    """IDs de ediciones oficiales en CD de *titulo* de *artista*, en el orden de
+    relevancia de MusicBrainz. Los fallos de red se propagan."""
+    def esc(t: str) -> str:
+        return t.replace("\\", "\\\\").replace('"', '\\"')
+    q = urllib.parse.urlencode({"query": f'release:"{esc(titulo)}" AND artist:"{esc(artista)}"',
+                                "limit": limite, "fmt": "json"})
+    datos = _get_json(f"https://musicbrainz.org/ws/2/release?{q}")
+    return [r["id"] for r in datos.get("releases", [])
+            if r.get("status") == "Official"
+            and any("CD" in (m.get("format") or "") for m in r.get("media", []))]
+
+
+def edicion(release_id: str) -> dict:
+    """La edición completa (pistas, duraciones, artistas, grupo)."""
+    return _get_json(f"https://musicbrainz.org/ws/2/release/{release_id}"
+                     "?inc=artist-credits+recordings+release-groups&fmt=json")
 
 
 def portada(release_id: str) -> bytes | None:

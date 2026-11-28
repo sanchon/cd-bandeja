@@ -26,5 +26,5 @@ COPY . /app
 WORKDIR /app
 # Sin -I: en modo aislado python no añade /app a sys.path y no encuentra el
 # paquete. La comprobación hace fallar el build si el módulo no se importa.
-RUN python -c "import cd_bandeja.vigilante"
+RUN python -c "import cd_bandeja.vigilante, shazamio"
 CMD ["python", "-u", "-m", "cd_bandeja.vigilante"]

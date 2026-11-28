@@ -1,0 +1,43 @@
+{
+ "track": {
+  "title": "Pearls",
+  "subtitle": "Sade",
+  "sections": [
+   {
+    "type": "SONG",
+    "metapages": [
+     {
+      "image": "https://is1-ssl.mzstatic.com/image/thumb/Features125/v4/28/f4/44/28f44446-b7cf-cdfb-2b13-a0df627d4fd9/mzl.kmuihloc.jpg/800x800cc.jpg",
+      "caption": "Sade"
+     },
+     {
+      "image": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/18/c8/d7/18c8d7bc-8491-09e6-df0d-6e0a83ead680/mzi.wsikzifg.jpg/400x400cc.jpg",
+      "caption": "Pearls"
+     }
+    ],
+    "tabname": "Song",
+    "metadata": [
+     {
+      "title": "Album",
+      "text": "Love Deluxe"
+     },
+     {
+      "title": "Label",
+      "text": "Epic"
+     },
+     {
+      "title": "Released",
+      "text": "1992"
+     }
+    ]
+   }
+  ],
+  "url": "https://www.shazam.com/track/372756/pearls",
+  "images": {
+   "background": "https://is1-ssl.mzstatic.com/image/thumb/Features125/v4/28/f4/44/28f44446-b7cf-cdfb-2b13-a0df627d4fd9/mzl.kmuihloc.jpg/800x800cc.jpg",
+   "coverart": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/18/c8/d7/18c8d7bc-8491-09e6-df0d-6e0a83ead680/mzi.wsikzifg.jpg/400x400cc.jpg",
+   "coverarthq": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/18/c8/d7/18c8d7bc-8491-09e6-df0d-6e0a83ead680/mzi.wsikzifg.jpg/400x400cc.jpg",
+   "joecolor": "b:ffffffp:18161as:282225t:464548q:534e50"
+  }
+ }
+}
