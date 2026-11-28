@@ -6,7 +6,7 @@ Meter un CD de audio en el grabador USB de srv3 (Samsung SE-208, puerto 3) y que
 
 | Pieza | Qué hace |
 |---|---|
-| Contenedor `cd-bandeja` (`cd_bandeja/vigilante.py`) | Mira la unidad cada 5 s. Al llegar un CD de audio lo identifica en MusicBrainz (`musicbrainz.py`), ripea pista a pista con cdparanoia (`ripear.py`), codifica a ALAC con etiquetas y portada (`codificar.py`) y avisa a Jellyfin tras cada pista (`jellyfin.py`) |
+| Contenedor `cd-bandeja` (`cd_bandeja/vigilante.py`) | Mira la unidad cada 5 s. Al llegar un CD de audio lo identifica en MusicBrainz (`musicbrainz.py`), ripea pista a pista con cdparanoia (`ripear.py`) verificando con AccurateRip (`accuraterip.py`), codifica a ALAC con etiquetas y portada (`codificar.py`) y avisa a Jellyfin tras cada pista (`jellyfin.py`) |
 | Eslabón nocturno `cd_bandeja` ([`procesos-planificados/cd-bandeja/`](../procesos-planificados/cd-bandeja/)) | Copia a Apple Music los álbumes con el favorito de `hugo` y borra los que llevan más de 7 días |
 | Monit `cd_bandeja_latido` | Avisa si el vigilante deja de latir (`/opt/dockerapps/cd-bandeja/latido`, cada 30 s desde un hilo propio). El vigilante **para el latido a propósito** si un disco falla por algo que no es la red (permisos, disco lleno…), para que el fallo llegue por correo; vuelve con el siguiente disco bueno |
 
@@ -23,7 +23,9 @@ Meter un CD de audio en el grabador USB de srv3 (Samsung SE-208, puerto 3) y que
 
 - **Mismo disco otra vez:** no repite lo hecho. Rehace las pistas que faltan o que tenían errores, y su semana vuelve a empezar.
 - **Disco sacado a medias:** lo ripeado se queda y al volver a meterlo sigue por donde iba.
-- **Disco rayado:** cada pista se lee primero con `cdparanoia -X`. Si falla, se reintenta sin `-X` y la pista queda marcada «con errores». Si tampoco sale, se marca y se pasa a la siguiente. Un álbum con errores no pasa a Apple Music.
+- **Lectura verificada (AccurateRip):** si AccurateRip conoce el disco, cada pista se lee primero deprisa y sin paranoia (`cdparanoia -Z`) y se compara su huella con las de otros ripeos; si coincide, la pista es exacta («verificada con AccurateRip» en el log). Si no coincide, o AccurateRip no conoce el disco, se lee con paranoia completa como abajo. Hugo eligió esto el 2026-11-28 frente a «siempre paranoia» (el doble de lento) y «siempre `-Z`» (un rayón pasaría sin aviso).
+- **Desfase de la unidad:** toda lectura va corregida con `CD_BANDEJA_DESFASE` (+6 muestras en el SE-208DB, de DriveOffsets.bin de AccurateRip; comprobado con un CD real). Si se cambia de unidad, hay que cambiarlo en el compose o no coincidirá ninguna huella. La última pista se lee sin `-O` y se desplaza dentro del WAV: con `-O` la unidad intenta leer fuera del disco y se queda golpeando (pasó el 2026-11-28).
+- **Disco rayado:** sin huella que coincida, cada pista se lee con `cdparanoia -X`. Si falla, se reintenta sin `-X` y la pista queda marcada «con errores». Si tampoco sale, se marca y se pasa a la siguiente. Un álbum con errores no pasa a Apple Music.
 - **Disco desconocido:** si MusicBrainz no lo conoce, se usa el CD-Text si lo hay. Si no, se guarda como «CD desconocido (AAAA-MM-DD HH:MM)». Si MusicBrainz no responde, se reintenta cada 60 s y, tras 3 fallos, se sigue como desconocido. Al volver a meterlo se consulta de nuevo y, si ya lo conoce, se rehace con sus datos.
 - **Elección de edición:** solo entran las ediciones que contienen ese disc ID. Entre ellas gana primero la de un álbum que ya está en la bandeja (para que los discos de un álbum doble caigan juntos), luego la de menos CD (para no elegir una caja), luego la que tiene portada, y luego el orden de MusicBrainz.
 - **CD de datos o DVD:** se ignora y queda una línea «disco ignorado (sin audio)» en el log.
@@ -43,6 +45,20 @@ docker compose build cd-bandeja && docker compose up -d cd-bandeja
 
 Permisos: uid 1000 con el grupo `cdrom` (24). Se monta `/dev` entero por los symlinks by-id, y `device_cgroup_rules` solo deja pasar sr (b 11) y sg (c 21). La clave `CD_BANDEJA_JELLYFIN_KEY` está en `.env` (clave de API «cd_bandeja»). No tiene socket de Docker.
 
-## Medidas
+## Medidas (2026-11-28, Sade «Lovers Rock», 11 pistas, 44 min)
 
-Pendiente: se medirá con el primer CD real (tarea 9 del plan).
+| | Paranoia completa | Rápida verificada (AccurateRip) |
+|---|---|---|
+| Velocidad de lectura | ~2,1× | ~4,5× (máximo de la unidad; pedirle 24× no cambia nada) |
+| Pista 1 (4:35) lista | ~2 min 30 s | 70 s |
+| Disco entero (44 min) | ~20–25 min (estimado) | 8 min 24 s, las 11 verificadas |
+| CPU | casi nada en reposo (~2 s de CPU en 3,5 h); la huella cuesta ~5 s de un núcleo por pista | |
+
+- Jellyfin muestra cada pista unos segundos después de que esté lista (refresco de la biblioteca tras cada pista).
+- El SE-208 se alimenta solo del USB: el 2026-11-28 se desconectó varias veces seguidas al arrancar el motor antes de quedarse estable.
+
+## Problemas conocidos
+
+- **Biblioteca creada por la API sin vigilancia de carpetas:** Jellyfin no vigiló `/media/descargas/cd-bandeja` (e ignoró los avisos `Media/Updated`) hasta lanzar el «Escanear todas las bibliotecas». Si se vuelve a crear la biblioteca, lanzarlo después.
+- **Álbum que sale como carpeta:** la carpeta del álbum se crea antes que su primera pista, y con el aviso `Media/Updated` Jellyfin la dejaba como «Folder» (no como álbum) y no recogía todas las pistas. Por eso el vigilante pide tras cada pista un refresco recursivo de la biblioteca (`jellyfin.py`).
+- **MusicBrainz responde a veces 503** (saturado): el vigilante reintenta cada 60 s y al cuarto intento ya respondió.
