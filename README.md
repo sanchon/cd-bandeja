@@ -26,6 +26,7 @@ Meter un CD de audio en el grabador USB de srv3 (Samsung SE-208, puerto 3) y que
 - **Lectura verificada (AccurateRip):** si AccurateRip conoce el disco, cada pista se lee primero deprisa y sin paranoia (`cdparanoia -Z`) y se compara su huella con las de otros ripeos; si coincide, la pista es exacta («verificada con AccurateRip» en el log). Si no coincide, o AccurateRip no conoce el disco, se lee con paranoia completa como abajo. Hugo eligió esto el 2026-11-28 frente a «siempre paranoia» (el doble de lento) y «siempre `-Z`» (un rayón pasaría sin aviso).
 - **Desfase de la unidad:** toda lectura va corregida con `CD_BANDEJA_DESFASE` (+6 muestras en el SE-208DB, de DriveOffsets.bin de AccurateRip; comprobado con un CD real). Si se cambia de unidad, hay que cambiarlo en el compose o no coincidirá ninguna huella. La última pista se lee sin `-O` y se desplaza dentro del WAV: con `-O` la unidad intenta leer fuera del disco y se queda golpeando (pasó el 2026-11-28).
 - **Disco rayado:** sin huella que coincida, cada pista se lee con `cdparanoia -X`. Si falla, se reintenta sin `-X` y la pista queda marcada «con errores». Si tampoco sale, se marca y se pasa a la siguiente. Un álbum con errores no pasa a Apple Music.
+- **Letras:** tras cada pista se busca su letra en LrcLib (`letras.py`, la misma fuente que el complemento «Lyrics» de Jellyfin) y se guarda al lado, `NN Título.lrc` si está sincronizada o `.txt` si solo hay texto, antes de avisar a Jellyfin. El complemento solo busca letras en su tarea programada, así que sin esto no salían hasta horas después. Las instrumentales y las que LrcLib no tiene se quedan sin letra. A Apple Music no llegan (solo se copian los `.m4a`).
 - **Disco desconocido:** si MusicBrainz no lo conoce, se usa el CD-Text si lo hay. Si no, se guarda como «CD desconocido (AAAA-MM-DD HH:MM)». Si MusicBrainz no responde, se reintenta cada 60 s y, tras 3 fallos, se sigue como desconocido. Al volver a meterlo se consulta de nuevo y, si ya lo conoce, se rehace con sus datos.
 - **Elección de edición:** solo entran las ediciones que contienen ese disc ID. Entre ellas gana primero la de un álbum que ya está en la bandeja (para que los discos de un álbum doble caigan juntos), luego la de menos CD (para no elegir una caja), luego la que tiene portada, y luego el orden de MusicBrainz.
 - **CD de datos o DVD:** se ignora y queda una línea «disco ignorado (sin audio)» en el log.
@@ -52,6 +53,7 @@ Permisos: uid 1000 con el grupo `cdrom` (24). Se monta `/dev` entero por los sym
 | Velocidad de lectura | ~2,1× | ~4,5× (máximo de la unidad; pedirle 24× no cambia nada) |
 | Pista 1 (4:35) lista | ~2 min 30 s | 70 s |
 | Disco entero (44 min) | ~20–25 min (estimado) | 8 min 24 s, las 11 verificadas |
+| Sade «Love Deluxe» (9 pistas, 47 min) | | 4 min 39 s, las 9 verificadas |
 | CPU | casi nada en reposo (~2 s de CPU en 3,5 h); la huella cuesta ~5 s de un núcleo por pista | |
 
 - Jellyfin muestra cada pista unos segundos después de que esté lista (refresco de la biblioteca tras cada pista).

@@ -31,6 +31,7 @@ from typing import Callable
 from cd_bandeja import estado as est
 from cd_bandeja.musicbrainz import Album, Pista, album_desconocido, album_desde_discid
 from cd_bandeja.nombres import nombre_seguro
+from cd_bandeja import letras
 from cd_bandeja.unidad import Disco
 
 INTENTOS_RED = 3        # fallos de MusicBrainz seguidos antes de seguir como desconocido
@@ -49,6 +50,9 @@ class Deps:
     disco_presente: Callable[[str], bool]
     # Huellas de AccurateRip por pista (None si no conoce el disco)
     huellas: Callable[[Disco], list[set[int]] | None] = lambda disco: None
+    # Letra de LrcLib: (texto, ".lrc" | ".txt") o None; recibe la duración en s
+    letra: Callable[[Album, Pista, float | None], tuple[str, str] | None] = \
+        lambda album, pista, segundos: None
 
 
 class ErrorRed(Exception):
@@ -231,8 +235,14 @@ def procesar_disco(disco: Disco, raiz: Path, dev: str, deps: Deps, ahora: dateti
             continue
         prefijo = f"{album.medio}-{n:02d}" if e.medios_total > 1 else f"{n:02d}"
         destino = dir_album / f"{prefijo} {nombre_seguro(pista.titulo)}.m4a"
+        segundos = letras.duracion(wav)
         deps.codificar(wav, destino, album, pista, portada)
         wav.unlink(missing_ok=True)
+        for viejo in (destino.with_suffix(".lrc"), destino.with_suffix(".txt")):
+            viejo.unlink(missing_ok=True)       # de una lectura anterior de la pista
+        letra = deps.letra(album, pista, segundos)
+        if letra:
+            destino.with_suffix(letra[1]).write_text(letra[0], encoding="utf-8")
         if n not in info["hechas"]:
             info["hechas"].append(n)
             info["hechas"].sort()
@@ -280,6 +290,8 @@ def main() -> None:  # pragma: no cover - se prueba con el contenedor (tarea 9)
         avisar=lambda rel: bool(url and clave) and jellyfin.avisar(url, clave, f"{jf_raiz}/{rel}"),
         disco_presente=presente,
         huellas=lambda disco: accuraterip.consultar(disco.toc, disco.pistas),
+        letra=lambda album, pista, s: letras.buscar(pista.artista or album.artista, pista.titulo,
+                                                    album.titulo, s),
     )
     # Latido en un hilo aparte: ripear un disco rayado puede bloquear el bucle
     # durante mucho rato (hasta 2 × 15 min por pista) y Monit daría una falsa

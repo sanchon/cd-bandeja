@@ -4,7 +4,9 @@ Se pide un refresco recursivo de la biblioteca que contiene la ruta. Con el
 aviso ``/Library/Media/Updated`` no bastaba: la carpeta del álbum se crea antes
 que su primera pista y Jellyfin la registraba como «Folder», no como álbum, y
 el aviso no la reclasificaba (2026-11-28). La biblioteca «CD en la bandeja» es
-pequeña: el refresco tarda segundos.
+pequeña: el refresco tarda segundos. Con ``MetadataRefreshMode=Default`` relee
+además las etiquetas y las letras de cada pista (sin él, el título salía del
+nombre del fichero y la marca «tiene letra» no se actualizaba).
 """
 
 from __future__ import annotations
@@ -34,7 +36,8 @@ def avisar(url: str, clave: str, ruta_jellyfin: str, abrir=urllib.request.urlope
                       for l in b.get("Locations", []))]
         if not ids:
             return False
-        with abrir(_peticion(f"{base}/Items/{ids[0]}/Refresh?Recursive=true", clave, "POST"),
+        with abrir(_peticion(f"{base}/Items/{ids[0]}/Refresh?Recursive=true"
+                                f"&MetadataRefreshMode=Default&ImageRefreshMode=Default", clave, "POST"),
                    timeout=15):
             return True
     except (OSError, ValueError, KeyError):

@@ -34,14 +34,19 @@ class Falsas:
         self.ripeadas, self.avisos, self.comandos = [], [], []
         self.huellas, self.huellas_pedidas, self.huellas_recibidas = None, 0, []
         self.totales = []
+        self.letras, self.letras_pedidas = {}, []
 
     def deps(self):
         return Deps(
             consultar=self.consultar, portada=lambda rid: b"\xff\xd8portada",
             cdtext=lambda dev: None, ripear=self.ripear, codificar=self.codificar,
             avisar=self.avisar, disco_presente=lambda dev: self.presente,
-            huellas=self.pedir_huellas,
+            huellas=self.pedir_huellas, letra=self.pedir_letra,
         )
+
+    def pedir_letra(self, album, pista, segundos):
+        self.letras_pedidas.append((pista.numero, segundos))
+        return self.letras.get(pista.numero)
 
     def pedir_huellas(self, disco):
         self.huellas_pedidas += 1
@@ -277,3 +282,33 @@ def test_sin_huellas_lo_dice_el_log(tmp_path, capsys):
     procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
     assert "AccurateRip no conoce el disco" in capsys.readouterr().out
     assert f.huellas_recibidas == [None] * 17
+
+
+# --- Letras --------------------------------------------------------------------
+
+def test_letra_junto_a_cada_pista(tmp_path):
+    f = Falsas(resp=_fixture("discid_un_disco.json"))
+    f.letras = {1: ("[00:01.00] Here come old flat top", ".lrc"), 2: ("Something", ".txt")}
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    album = next(tmp_path.rglob("01 *.m4a")).parent
+    lrc = next(album.glob("01 *.lrc"))
+    assert lrc.stem == next(album.glob("01 *.m4a")).stem
+    assert lrc.read_text(encoding="utf-8") == "[00:01.00] Here come old flat top"
+    assert next(album.glob("02 *.txt")).read_text(encoding="utf-8") == "Something"
+    assert not list(album.glob("03 *.lrc")) and not list(album.glob("03 *.txt"))
+    assert len(f.letras_pedidas) == 17
+
+
+def test_letra_antes_del_aviso_a_jellyfin(tmp_path):
+    # Si la letra llega después del refresco, Jellyfin no la ve hasta el siguiente.
+    f = Falsas(resp=_fixture("discid_un_disco.json"))
+    f.letras = {n: ("x", ".lrc") for n in range(1, 18)}
+    vistas = []
+    original = f.avisar
+
+    def avisar(ruta):
+        vistas.append(any(tmp_path.rglob("*.lrc")))
+        return original(ruta)
+    f.avisar = avisar
+    procesar_disco(Disco(ABBEY, "toc", 17), tmp_path, "/dev/sr0", f.deps(), AHORA)
+    assert vistas and all(vistas)

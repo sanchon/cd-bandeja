@@ -35,7 +35,8 @@ def test_avisar_reescanea_la_biblioteca_que_contiene_la_ruta():
                          abrir=red)
     assert ok
     metodo, url, cab = red.peticiones[-1]
-    assert (metodo, url) == ("POST", "http://jf:8101/Items/b099/Refresh?Recursive=true")
+    assert (metodo, url) == ("POST", "http://jf:8101/Items/b099/Refresh?Recursive=true"
+                             "&MetadataRefreshMode=Default&ImageRefreshMode=Default")
     assert cab["Authorization"] == 'MediaBrowser Token="CLAVE"'
 
 
