@@ -38,6 +38,9 @@ Meter un CD de audio en el grabador USB de srv3 (Samsung SE-208, puerto 3) y que
 
 ## Operación
 
+La imagen (`cd-bandeja-local`) la reconstruye cada domingo el eslabón `reconstruir_locales`
+(`procesos-planificados/reconstruir-locales/`), que no la toca mientras ripea.
+
 ```bash
 docker logs -f cd-bandeja                          # «disco detectado …», «pista N/M lista»
 cat /srv/descargas/cd-bandeja/*/*/.cd-bandeja.json  # estado de cada álbum
