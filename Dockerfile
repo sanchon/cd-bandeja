@@ -7,7 +7,8 @@
 #   docker build --target test -t cd-bandeja-test cd-bandeja
 #   docker compose build cd-bandeja && docker compose up -d cd-bandeja
 FROM python:3.12-slim AS base
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# upgrade: los parches de seguridad de Debian llegan antes que la imagen oficial (reconstruir_locales)
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
         cdparanoia libdiscid0 libcdio-utils ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt /tmp/requirements.txt
