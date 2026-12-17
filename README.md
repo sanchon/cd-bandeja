@@ -1,6 +1,6 @@
 # cd-bandeja — CD en la bandeja
 
-Meter un CD de audio en el grabador USB de srv3 (Samsung SE-208, puerto 3) y que aparezca en Jellyfin, en la biblioteca **«CD en la bandeja»**, como un álbum normal. Diseño: issue [#6](https://github.com/sanchon/microserver/issues/6). Plan: [`docs/superpowers/plans/2026-11-27-cd-bandeja.md`](../docs/superpowers/plans/2026-11-27-cd-bandeja.md).
+Meter un CD de audio en el grabador USB de srv3 (Samsung SE-208, puerto 3) y que aparezca en Jellyfin, en la biblioteca **«CD en la bandeja»**, como un álbum normal. Diseño: issue [#6](https://github.com/sanchon/microserver/issues/6).
 
 ## Piezas
 
