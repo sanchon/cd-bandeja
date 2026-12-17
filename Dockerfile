@@ -3,9 +3,9 @@
 # los deja en la biblioteca "CD en la bandeja" de Jellyfin.
 # Imagen aparte de microserver-local porque necesita cdparanoia, ffmpeg y
 # libdiscid (paquetes de sistema). Local, como vinilo-local: WUD no la vigila.
-# Contexto: ./cd-bandeja
-#   docker build --target test -t cd-bandeja-test cd-bandeja
-#   docker compose build cd-bandeja && docker compose up -d cd-bandeja
+# Contexto: este repo (~/cd-bandeja en srv3; el compose está en ~/microserver)
+#   docker build --target test -t cd-bandeja-test ~/cd-bandeja
+#   cd ~/microserver && docker compose build cd-bandeja && docker compose up -d cd-bandeja
 FROM python:3.12-slim AS base
 # upgrade: los parches de seguridad de Debian llegan antes que la imagen oficial (reconstruir_locales)
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \

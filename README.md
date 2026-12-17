@@ -1,13 +1,15 @@
 # cd-bandeja — CD en la bandeja
 
-Meter un CD de audio en el grabador USB de srv3 (Samsung SE-208, puerto 3) y que aparezca en Jellyfin, en la biblioteca **«CD en la bandeja»**, como un álbum normal. Diseño: issue [#6](https://github.com/sanchon/microserver/issues/6).
+Meter un CD de audio en el grabador USB de srv3 (Samsung SE-208, puerto 3) y que aparezca en Jellyfin, en la biblioteca **«CD en la bandeja»**, como un álbum normal. Diseño: issue [#6](https://github.com/sanchon/microserver/issues/6) del repo `microserver`.
+
+**Dónde vive:** este repo se clona en `~/cd-bandeja` de srv3 y el compose del repo `microserver` construye desde ahí (`build.context: /home/hugo/cd-bandeja`). El servicio, el eslabón nocturno, el check de Monit y el servicio `musica-alac` (que reutiliza la imagen y el módulo `nombres.py`) viven en `microserver`.
 
 ## Piezas
 
 | Pieza | Qué hace |
 |---|---|
 | Contenedor `cd-bandeja` (`cd_bandeja/vigilante.py`) | Mira la unidad cada 5 s. Al llegar un CD de audio lo identifica en MusicBrainz (`musicbrainz.py`), ripea pista a pista con cdparanoia (`ripear.py`) verificando con AccurateRip (`accuraterip.py`), codifica a ALAC con etiquetas y portada (`codificar.py`) y avisa a Jellyfin tras cada pista (`jellyfin.py`) |
-| Eslabón nocturno `cd_bandeja` ([`procesos-planificados/cd-bandeja/`](../procesos-planificados/cd-bandeja/)) | Copia a Apple Music los álbumes con el favorito de `hugo` y borra los que llevan más de 7 días |
+| Eslabón nocturno `cd_bandeja` ([`procesos-planificados/cd-bandeja/`](https://github.com/sanchon/microserver/tree/main/procesos-planificados/cd-bandeja) del repo `microserver`) | Copia a Apple Music los álbumes con el favorito de `hugo` y borra los que llevan más de 7 días |
 | Monit `cd_bandeja_latido` | Avisa si el vigilante deja de latir (`/opt/dockerapps/cd-bandeja/latido`, cada 30 s desde un hilo propio). El vigilante **para el latido a propósito** si un disco falla por algo que no es la red (permisos, disco lleno…), para que el fallo llegue por correo; vuelve con el siguiente disco bueno |
 
 **Al terminar un disco abre la bandeja** (también si alguna pista salió con errores: para reintentarla basta con volver a meterlo; un disco ya completo se abre enseguida). No la abre si el disco se retira a medias ni si falla MusicBrainz. Antes de abrir desbloquea la puerta (`CDROM_LOCKDOOR`): sin eso el SE-208 rechazaba la orden y la bandeja no se abría (2026-11-28). Hugo lo pidió el 2026-11-28; el diseño original de la issue #6 decía lo contrario.
@@ -39,14 +41,15 @@ Meter un CD de audio en el grabador USB de srv3 (Samsung SE-208, puerto 3) y que
 ## Operación
 
 La imagen (`cd-bandeja-local`) la reconstruye cada domingo el eslabón `reconstruir_locales`
-(`procesos-planificados/reconstruir-locales/`), que no la toca mientras ripea.
+(`procesos-planificados/reconstruir-locales/` de `microserver`), que no la toca mientras ripea;
+aplaza también si este repo tiene cambios sin commit.
 
 ```bash
 docker logs -f cd-bandeja                          # «disco detectado …», «pista N/M lista»
 cat /srv/descargas/cd-bandeja/*/*/.cd-bandeja.json  # estado de cada álbum
 # Tests (no tocan la unidad ni la red):
-docker build -q --target test -t cd-bandeja-test cd-bandeja && docker run --rm cd-bandeja-test
-# Reconstruir (WUD no la vigila: imagen local):
+docker build -q --target test -t cd-bandeja-test ~/cd-bandeja && docker run --rm cd-bandeja-test
+# Reconstruir a mano (WUD no la vigila: imagen local), desde ~/microserver:
 docker compose build cd-bandeja && docker compose up -d cd-bandeja
 ```
 
