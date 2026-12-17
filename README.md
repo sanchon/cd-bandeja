@@ -1,22 +1,23 @@
 # cd-bandeja — CD en la bandeja
 
-Meter un CD de audio en el grabador USB de srv3 (Samsung SE-208, puerto 3) y que aparezca en Jellyfin, en la biblioteca **«CD en la bandeja»**, como un álbum normal. Diseño: issue [#6](https://github.com/sanchon/microserver/issues/6) del repo `microserver`.
+Meter un CD de audio en un grabador USB (hecho con un Samsung SE-208DB) y que aparezca en Jellyfin, en una biblioteca de música («CD en la bandeja»), como un álbum normal. Diseño: issue [#6](https://github.com/sanchon/microserver/issues/6) del repo `microserver`.
 
-**Dónde vive:** este repo se clona en `~/cd-bandeja` de srv3 y el compose del repo `microserver` construye desde ahí (`build.context: /home/hugo/cd-bandeja`). El servicio, el eslabón nocturno, el check de Monit y el servicio `musica-alac` (que reutiliza la imagen y el módulo `nombres.py`) viven en `microserver`.
+Es un contenedor (`Dockerfile`, etapas `test` y `final`). Su despliegue y operación en el homelab se documentan en el repo `microserver`.
 
 ## Piezas
 
 | Pieza | Qué hace |
 |---|---|
 | Contenedor `cd-bandeja` (`cd_bandeja/vigilante.py`) | Mira la unidad cada 5 s. Al llegar un CD de audio lo identifica en MusicBrainz (`musicbrainz.py`), ripea pista a pista con cdparanoia (`ripear.py`) verificando con AccurateRip (`accuraterip.py`), codifica a ALAC con etiquetas y portada (`codificar.py`) y avisa a Jellyfin tras cada pista (`jellyfin.py`) |
-| Eslabón nocturno `cd_bandeja` ([`procesos-planificados/cd-bandeja/`](https://github.com/sanchon/microserver/tree/main/procesos-planificados/cd-bandeja) del repo `microserver`) | Copia a Apple Music los álbumes con el favorito de `hugo` y borra los que llevan más de 7 días |
-| Monit `cd_bandeja_latido` | Avisa si el vigilante deja de latir (`/opt/dockerapps/cd-bandeja/latido`, cada 30 s desde un hilo propio). El vigilante **para el latido a propósito** si un disco falla por algo que no es la red (permisos, disco lleno…), para que el fallo llegue por correo; vuelve con el siguiente disco bueno |
+| Latido (`CD_BANDEJA_LATIDO`) | El vigilante escribe la hora cada 30 s desde un hilo propio, para que lo vigile un monitor externo. **Para el latido a propósito** si un disco falla por algo que no es la red (permisos, disco lleno…), para que el fallo se note; vuelve con el siguiente disco bueno |
+
+**Lo usan desde fuera** (no romper sin avisar): el estado `.cd-bandeja.json` (`estado.py`) lo lee y actualiza un proceso nocturno que copia los favoritos a Apple Music (campo `copiado`) y borra los álbumes de más de 7 días; y el módulo `nombres.py` y la imagen (Python + ffmpeg) los reutiliza otro proceso que convierte música a ALAC.
 
 **Al terminar un disco abre la bandeja** (también si alguna pista salió con errores: para reintentarla basta con volver a meterlo; un disco ya completo se abre enseguida). No la abre si el disco se retira a medias ni si falla MusicBrainz. Antes de abrir desbloquea la puerta (`CDROM_LOCKDOOR`): sin eso el SE-208 rechazaba la orden y la bandeja no se abría (2026-11-28). Hugo lo pidió el 2026-11-28; el diseño original de la issue #6 decía lo contrario.
 
 ## Dónde queda cada cosa
 
-- Host: `/srv/descargas/cd-bandeja/<Artista>/<Álbum>/` (Jellyfin: `/media/descargas/cd-bandeja`). Fuera de los backups a propósito: es temporal.
+- `CD_BANDEJA_RAIZ/<Artista>/<Álbum>/`; `JELLYFIN_RAIZ` es la misma carpeta vista desde Jellyfin. Es temporal: no hace falta respaldarla.
 - Pistas `NN Título.m4a`, o `D-NN Título.m4a` si el álbum tiene varios discos, más `cover.jpg`.
 - `.cd-bandeja.json` (`estado.py`), con el estado por álbum: discos (por disc ID), pistas hechas, pistas con errores, fecha de entrada y si ya se copió a Apple Music.
 - `.trabajo/`, en la raíz: WAV y M4A a medias. Jellyfin no lo ve, porque empieza por punto. Cada fichero pasa a su carpeta con `os.replace` cuando está completo.
@@ -38,22 +39,23 @@ Meter un CD de audio en el grabador USB de srv3 (Samsung SE-208, puerto 3) y que
 - **Sacarlo y volver a meterlo deprisa** (antes de que el bucle vea la bandeja vacía) también reanuda.
 - Al arrancar se vacía `.trabajo/` (restos de una parada a medias).
 
-## Operación
+## Configuración
 
-La imagen (`cd-bandeja-local`) la reconstruye cada domingo el eslabón `reconstruir_locales`
-(`procesos-planificados/reconstruir-locales/` de `microserver`), que no la toca mientras ripea;
-aplaza también si este repo tiene cambios sin commit.
+| Variable | Qué es |
+|---|---|
+| `CD_BANDEJA_DISPOSITIVO` | La unidad, mejor por `/dev/disk/by-id/…` (admite glob): `sr0` puede cambiar de nombre tras un replug |
+| `CD_BANDEJA_RAIZ` | Carpeta de salida |
+| `CD_BANDEJA_LATIDO` | Fichero del latido |
+| `CD_BANDEJA_DESFASE` | Desfase de lectura de la unidad en muestras (+6 en el SE-208DB). Depende de la unidad |
+| `JELLYFIN_URL`, `JELLYFIN_RAIZ`, `CD_BANDEJA_JELLYFIN_KEY` | Jellyfin, la salida vista desde él y una clave de API |
+
+El contenedor necesita la unidad (sr y sg: cdparanoia usa el SCSI genérico) con un usuario del grupo `cdrom`, y `init` (Python como PID 1 ignora SIGTERM). No necesita el socket de Docker. En Jellyfin, la biblioteca conviene con el buscador de letras «Lyrics» y «Guardar letras junto a los medios», para que lea los `.lrc`/`.txt`.
 
 ```bash
 docker logs -f cd-bandeja                          # «disco detectado …», «pista N/M lista»
-cat /srv/descargas/cd-bandeja/*/*/.cd-bandeja.json  # estado de cada álbum
 # Tests (no tocan la unidad ni la red):
-docker build -q --target test -t cd-bandeja-test ~/cd-bandeja && docker run --rm cd-bandeja-test
-# Reconstruir a mano (WUD no la vigila: imagen local), desde ~/microserver:
-docker compose build cd-bandeja && docker compose up -d cd-bandeja
+docker build -q --target test -t cd-bandeja-test . && docker run --rm cd-bandeja-test
 ```
-
-Permisos: uid 1000 con el grupo `cdrom` (24). Se monta `/dev` entero por los symlinks by-id, y `device_cgroup_rules` solo deja pasar sr (b 11) y sg (c 21). Opciones de la biblioteca en Jellyfin (fuera del repo; ponerlas si se vuelve a crear): letras con el buscador «Lyrics» y «Guardar letras junto a los medios» activado, para que lea los `.lrc`/`.txt` del vigilante. La clave `CD_BANDEJA_JELLYFIN_KEY` está en `.env` (clave de API «cd_bandeja»). No tiene socket de Docker.
 
 ## Medidas (2026-11-28, Sade «Lovers Rock», 11 pistas, 44 min)
 
@@ -70,7 +72,7 @@ Permisos: uid 1000 con el grupo `cdrom` (24). Se monta `/dev` entero por los sym
 
 ## Problemas conocidos
 
-- **Biblioteca creada por la API sin vigilancia de carpetas:** Jellyfin no vigiló `/media/descargas/cd-bandeja` (e ignoró los avisos `Media/Updated`) hasta lanzar el «Escanear todas las bibliotecas». Si se vuelve a crear la biblioteca, lanzarlo después.
+- **Biblioteca creada por la API sin vigilancia de carpetas:** Jellyfin no vigiló la carpeta (e ignoró los avisos `Media/Updated`) hasta lanzar el «Escanear todas las bibliotecas». Si se vuelve a crear la biblioteca, lanzarlo después.
 - **Álbum que sale como carpeta:** la carpeta del álbum se crea antes que su primera pista, y con el aviso `Media/Updated` Jellyfin la dejaba como «Folder» (no como álbum) y no recogía todas las pistas. Por eso el vigilante pide tras cada pista un refresco recursivo de la biblioteca (`jellyfin.py`).
 - **La web de Jellyfin no refresca la página del álbum abierta desde la biblioteca:** mientras se ripea, la página del álbum a la que se llega por «CD en la bandeja» se queda con las pistas que tenía (se vio con una sola de 17), aunque el servidor ya las tiene todas. Por «Recientes» sí salen todas y las nuevas llegan igual a la cola. Es la caché de la app web: ni el refresco de la biblioteca ni mandarle al navegador que abra el álbum (`/Sessions/{id}/Viewing`) la actualizan. Recargar la página corta el audio, así que mejor recargar cuando termine el disco.
 - **MusicBrainz responde a menudo 503** (saturado): cada petición se reintenta hasta 4 veces (3, 6 y 9 s), y la consulta del disco además cada 60 s.
