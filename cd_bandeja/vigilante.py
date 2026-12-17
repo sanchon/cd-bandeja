@@ -8,7 +8,7 @@ y al volver a meterlo se sigue por lo que falte.
 Variables de entorno (main):
   CD_BANDEJA_DISPOSITIVO   glob del grabador en /dev/disk/by-id
   CD_BANDEJA_RAIZ          raíz de salida dentro del contenedor (/salida)
-  JELLYFIN_URL             p. ej. http://servidor.lan:8101
+  JELLYFIN_URL             p. ej. http://servidor:8096
   CD_BANDEJA_JELLYFIN_KEY  clave de API «cd_bandeja» (no se imprime nunca)
   JELLYFIN_RAIZ            la misma raíz vista por Jellyfin (/media/descargas/cd-bandeja)
   CD_BANDEJA_LATIDO        fichero de latido para Monit (/latido-dir/latido)

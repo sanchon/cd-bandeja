@@ -76,3 +76,7 @@ docker build -q --target test -t cd-bandeja-test . && docker run --rm cd-bandeja
 - **Álbum que sale como carpeta:** la carpeta del álbum se crea antes que su primera pista, y con el aviso `Media/Updated` Jellyfin la dejaba como «Folder» (no como álbum) y no recogía todas las pistas. Por eso el vigilante pide tras cada pista un refresco recursivo de la biblioteca (`jellyfin.py`).
 - **La web de Jellyfin no refresca la página del álbum abierta desde la biblioteca:** mientras se ripea, la página del álbum a la que se llega por «CD en la bandeja» se queda con las pistas que tenía (se vio con una sola de 17), aunque el servidor ya las tiene todas. Por «Recientes» sí salen todas y las nuevas llegan igual a la cola. Es la caché de la app web: ni el refresco de la biblioteca ni mandarle al navegador que abra el álbum (`/Sessions/{id}/Viewing`) la actualizan. Recargar la página corta el audio, así que mejor recargar cuando termine el disco.
 - **MusicBrainz responde a menudo 503** (saturado): cada petición se reintenta hasta 4 veces (3, 6 y 9 s), y la consulta del disco además cada 60 s.
+
+## Licencia
+
+[MIT](LICENSE).
